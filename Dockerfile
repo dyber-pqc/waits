@@ -14,6 +14,8 @@ LABEL org.opencontainers.image.title="Waits" \
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     WAITS_HOME=/data HF_HOME=/data/huggingface
 
+# Debian's security updates, so the image doesn't ship system packages with fixed vulnerabilities
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 10001 waits && mkdir /data && chown waits:waits /data
 WORKDIR /app
 

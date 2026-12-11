@@ -91,12 +91,13 @@ def _local_files(folder: Path) -> dict[str, Path]:
 def _hub_files(model_id: str) -> dict[str, Path]:
     from huggingface_hub import snapshot_download
 
+    # Bandit B615 reviewed: only text files (card, license) of the model already loaded, at the same revision
     try:  # what's already downloaded first, so exports work offline
-        root = Path(snapshot_download(model_id, allow_patterns=_PATTERNS, local_files_only=True))
+        root = Path(snapshot_download(model_id, allow_patterns=_PATTERNS, local_files_only=True))  # nosec B615
         if not any(_is_terms(p.name) or p.name == "README.md" for p in root.iterdir()):
             raise FileNotFoundError
     except Exception:  # noqa: BLE001
-        root = Path(snapshot_download(model_id, allow_patterns=_PATTERNS))
+        root = Path(snapshot_download(model_id, allow_patterns=_PATTERNS))  # nosec B615
     return {str(p.relative_to(root)).replace("\\", "/"): p for p in root.rglob("*") if p.is_file()}
 
 

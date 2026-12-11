@@ -96,28 +96,44 @@ def _app_browser() -> str | None:
     return None
 
 
+def _has_display() -> bool:
+    if sys.platform in ("win32", "darwin"):
+        return True
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _serve_until_ctrl_c(url: str, why: str = ""):
+    print(f"{why}Waits is running at {url}\nOpen that address in a browser. Press Ctrl+C here to quit.", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        pass
+
+
 def _browser_window(url: str, data_dir: Path):
-    """Show Waits without pywebview. Returns when the window closes (or, in a plain browser, on Ctrl+C)."""
+    """Show Waits without pywebview. Returns when the window closes (or, without one, on Ctrl+C)."""
+    if not _has_display():  # a server or container: no screen to open a window on
+        return _serve_until_ctrl_c(url, "No display found. ")
     exe = _app_browser()
     if exe:
         # its own profile makes it a separate browser process, so waiting on it waits for this window
         proc = subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={data_dir / 'browser-profile'}",
                                  "--window-size=1600,1000", "--no-first-run", "--no-default-browser-check"])
         print(f"Waits is open in its own window. Address: {url}", flush=True)
+        t0 = time.time()
         try:
-            proc.wait()
+            code = proc.wait()
         except KeyboardInterrupt:
             proc.terminate()
+            return
+        if code != 0 and time.time() - t0 < 15:  # the window couldn't start: keep serving rather than quit
+            return _serve_until_ctrl_c(url, f"The browser window couldn't open (exit code {code}). ")
         return
     import webbrowser
 
     webbrowser.open(url)
-    print(f"Waits is running at {url}\nPress Ctrl+C here to quit.", flush=True)
-    try:
-        while True:
-            time.sleep(3600)
-    except KeyboardInterrupt:
-        pass
+    _serve_until_ctrl_c(url)
 
 
 def main():
