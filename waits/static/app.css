@@ -195,3 +195,9 @@ details summary { cursor: pointer; font-size: 11px; margin-top: 4px; }
 .tstrip .tlab { position: absolute; left: 6px; font-size: 9px; color: var(--muted); }
 .tdot { position: absolute; width: 9px; height: 9px; margin-left: -4px; border-radius: 50%; cursor: default; }
 .tdot.on { background: #ff7fa3; } .tdot.off { background: #7c9cff; }
+
+.etable { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+.etable th { text-align: left; color: var(--muted); font-weight: 500; padding: 2px 6px; border-bottom: 1px solid var(--line); }
+.etable td { padding: 2px 6px; font-variant-numeric: tabular-nums; }
+.etable td:first-child { color: var(--muted); }
+.etable td.ok { color: #4fd1a5; } .etable td.no { color: #ff7a90; }

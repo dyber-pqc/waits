@@ -50,6 +50,8 @@ Backend checks:
   model with itself equals itself, base + task vector equals the fine-tune), every eval suite, refusal rate and the sweep eval metric.
 - `.venv\Scripts\python -u tests\test_restrictions.py` removes and adds refusal behaviour on Qwen2.5-0.5B-Instruct and checks
   both against held-out prompts, ARC-Easy and an export round-trip (~8 minutes on CPU).
+- `.venv\Scripts\python -u tests\test_efficiency.py` checks size accounting, the energy meter and the watts
+  fallback, and that a "be brief" steer cuts tokens and joules per answer (~6 minutes on CPU).
 - `.venv\Scripts\python -u tests\test_topic_restrictions.py` restricts one topic (medical advice) with Topic Detector +
   Conditional Steer, checks the allow-list mode and the cost on ARC (~7 minutes on CPU).
 - `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
@@ -139,6 +141,42 @@ inside Waits); and like any refusal steering it's a default, not a guarantee: re
 trained on 32 examples.
 
 ![Topic Detector](docs/screenshots/12-topic-detector.jpg)
+
+### Efficiency: tokens and energy per answer
+The **Efficiency** node answers a few prompts in full and reports what that cost: tokens per answer (plus the
+chat-template tokens hidden in every prompt), speed, **measured CPU energy** per answer and per token, and the
+weights' size as you'd ship them. On Windows with an Intel CPU (and some AMD ones), Waits reads the processor's
+own energy counter (RAPL, through Windows' *Energy Meter* performance counters), so the joules are real
+measurements of the whole processor package. Elsewhere, enter your CPU's watts to get an estimate. Connect a
+reference to see the change side by side. Sweep has an `efficiency` switch that charts tokens and joules per
+answer across a setting.
+
+There are two ways to spend less energy per answer: **produce fewer tokens**, or **spend less per token**.
+Open **Examples → Shorter answers, less energy (Qwen 0.5B)** for the first one. It learns a "be brief"
+direction from 16 questions asked two ways ("Answer in one short sentence" vs. "Give a long, detailed answer")
+and steers toward it. Measured on Qwen2.5-0.5B-Instruct on an Intel Core Ultra 7 laptop
+(`tests/test_efficiency.py`, 6 new questions, up to 200 tokens each):
+
+| | tokens per answer | answers cut off at 200 | CPU energy per answer | ARC-Easy (60) |
+|---|---|---|---|---|
+| unedited | 168 | 5 of 6 | 167 J | 57% |
+| **Steer "be brief" (layer 6, strength 2)** | **71** (−58%) | 0 of 6 | **85 J** (−49%) | 63% |
+
+Answers stayed correct ("The capital of Australia is Canberra." is unchanged at 8 tokens). Push harder and they
+fall apart: strength 3 gets 23 tokens per answer but starts dropping facts, and later layers turn to gibberish.
+Sweep shows where that edge is.
+
+![Efficiency node and Sweep](docs/screenshots/15-efficiency.jpg)
+
+Spending less per token mostly means **moving fewer bytes of weights per token**. CPU decoding is limited by
+memory bandwidth, so energy tracks weight size. Quantize and Skip Layers shrink the **"weights as deployed"** row
+(Qwen 0.5B: 942 MB in bf16, 452 MB with 4-bit Quantize on its default layers) and the estimated energy as
+deployed. But Waits itself runs everything in float32 and only *simulates* those edits, so their measured speed
+and joules inside Waits barely move. The savings become real once you export and run the smaller file (e.g.
+GGUF in llama.cpp).
+
+Measurement notes: the meter reads the whole CPU package, so idle draw and background work count too. A laptop's power also shifts with temperature and boost (we saw 14–18 W for the same model), so compare
+runs made back to back and look at joules per answer as well as per token.
 
 ### Benchmarks
 The **Benchmark** node runs standard zero-shot benchmarks on a random sample of `n` questions (default 100), scored like

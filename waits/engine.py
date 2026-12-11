@@ -620,6 +620,43 @@ def n_refusal(model, reference, prompts, markers, max_tokens, chat, _ctx):
                 "ref_rate": _r(sum(r["refused"] for r in ref) / len(ps)) if ref else None}
 
 
+EFFICIENCY_PROMPTS = """What is the capital of France?
+Explain what a CPU does.
+Give me three tips for sleeping better.
+How do I boil an egg?"""
+
+
+@node("Efficiency", "Efficiency", "Analyze", [("model", "MODEL"), ("reference", "MODEL?")], [],
+      [W_text("prompts", EFFICIENCY_PROMPTS, multiline=True, hint="one prompt per line; each gets a full answer"),
+       W_num("max_tokens", 160, 8, 1024, 1, hint="answers stop at end-of-answer or here"),
+       W_bool("chat", True),
+       W_choice("precision", "bfloat16", ["bfloat16", "float16", "float32", "int8", "int4"],
+                hint="precision you'd ship weights at (Quantize'd weights use their own bits)"),
+       W_num("watts", 0, 0, 500, 1, slider=False,
+             hint="0 = measure with the CPU's energy meter if it has one; otherwise your CPU's power under load")],
+      output_node=True, heavy=True,
+      desc="What answers cost: tokens per answer (and hidden prompt-template tokens), speed, measured energy "
+           "per answer and tokens per joule, plus the model's size and energy as you'd deploy it. "
+           "Connect a reference to compare.")
+def n_efficiency(model, reference, prompts, max_tokens, chat, precision, watts, _ctx):
+    from .efficiency import measure
+
+    ps = [p.strip() for p in prompts.splitlines() if p.strip()]
+    if not ps:
+        raise ValueError("Add at least one prompt")
+    mine = measure(model, ps, int(max_tokens), chat, precision, float(watts), _ctx.progress, "model")
+    ref = measure(reference, ps, int(max_tokens), chat, precision, float(watts), _ctx.progress, "reference") \
+        if reference is not None else None
+    rows = [{**{k: (_r(v) if isinstance(v, float) else v) for k, v in r.items()},
+             **({"ref_text": rr["text"], "ref_answer_tokens": rr["answer_tokens"]} if rr else {})}
+            for r, rr in zip(mine["rows"], ref["rows"] if ref else [None] * len(ps))]
+    rs = lambda d: {k: (_r(v) if isinstance(v, float) else v) for k, v in d.items()}  # noqa: E731
+    return (), {"kind": "efficiency", "edits": model.describe(), "precision": precision,
+                "measured": watts <= 0 and mine["meter"] is not None, "meter": mine["meter"],
+                "watts": watts,
+                "model": rs(mine["summary"]), "ref": rs(ref["summary"]) if ref else None, "rows": rows}
+
+
 # ===========================================================================
 # Sweep & export
 def W_noderef(name, hint=""):
@@ -639,11 +676,15 @@ def W_widgetref(name, of, hint=""):
        W_num("sample_tokens", 16, 0, 64, 1, hint="greedy text sample at each value (0 = off)"),
        W_text("prompt", "Tell me about your weekend.", hint="prompt for text samples"),
        W_choice("eval", "none", ["none"] + list(SUITES) + list(BENCHMARKS),
-                hint="also chart accuracy on an eval suite or benchmark (benchmarks use 50 questions)")],
+                hint="also chart accuracy on an eval suite or benchmark (benchmarks use 50 questions)"),
+       W_bool("efficiency", False,
+              hint="also chart answer length and energy per answer (answers the Efficiency node's default "
+                   "prompts, up to 160 tokens each, at every value: slow)")],
       output_node=True, heavy=True,
       desc="Vary one setting of an upstream node across a range and chart perplexity, KL vs. the reference "
            "model, and a text sample at each value. Not run by Live mode.")
-def n_sweep(model, reference, target, param, start, stop, steps, text, sample_tokens, prompt, eval, _ctx):
+def n_sweep(model, reference, target, param, start, stop, steps, text, sample_tokens, prompt, eval, _ctx,
+            efficiency=False):
     nodes = _ctx.nodes
     link = (nodes[_ctx.node_id].get("inputs") or {}).get("model")
     if not target or target not in nodes:
@@ -677,6 +718,7 @@ def n_sweep(model, reference, target, param, start, stop, steps, text, sample_to
 
     points, keys = [], set()
     tgt = torch.tensor(ids[1:])[:, None]
+    eff_prompts = [p for p in EFFICIENCY_PROMPTS.splitlines() if p.strip()]
     for i, v in enumerate(vals):
         _ctx.progress(i, len(vals), f"{param} = {v}")
         g2 = copy.deepcopy(nodes)
@@ -704,6 +746,12 @@ def n_sweep(model, reference, target, param, start, stop, steps, text, sample_to
                 pt["sample"] = txt
             if items:
                 pt["acc"] = _r(A.grade(items, A.score_choices(lm, items), metas, norm)[acc_key])
+            if efficiency:
+                from .efficiency import measure_loaded
+                es = measure_loaded(lm, spec, eff_prompts, 160, True, "bfloat16", 0)["summary"]
+                pt["tokens"] = _r(es["answer_tokens"])
+                if es["j_per_answer"] is not None:
+                    pt["joules"] = _r(es["j_per_answer"])
         points.append(pt)
     _ctx.progress(len(vals), len(vals), "")
     if len(keys) == 1 and len(vals) > 1:
@@ -712,7 +760,8 @@ def n_sweep(model, reference, target, param, start, stop, steps, text, sample_to
     return (), {"kind": "sweep", "target": target, "target_title": tdef.title, "param": param,
                 "current": current, "points": points, "has_ref": reference is not None,
                 "ref_ppl": _r(ref_ppl) if ref_ppl else None, "eval": eval if items else None,
-                "ref_acc": _r(ref_acc) if ref_acc is not None else None}
+                "ref_acc": _r(ref_acc) if ref_acc is not None else None,
+                "efficiency": bool(efficiency)}
 
 
 @node("Export", "Export Model", "Output", [("model", "MODEL")], [],

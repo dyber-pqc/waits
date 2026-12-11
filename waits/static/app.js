@@ -23,7 +23,7 @@ const CAT_COLORS = {
   'Model': '#b48cff', 'Weight Edits': '#ff7a90', 'Activation Edits': '#ffb454', 'Directions': '#f59e0b',
   'Text': '#6fcf97', 'Run': '#5cc8ff', 'Analyze': '#4fd1a5', 'Output': '#e879f9', 'Merge': '#a3e635',
 };
-const WIDE = new Set(['Compare', 'InspectWeights', 'Generate', 'Sweep', 'Export', 'Eval', 'RefusalRate', 'Benchmark', 'TopicDetector']);
+const WIDE = new Set(['Compare', 'InspectWeights', 'Generate', 'Sweep', 'Export', 'Eval', 'RefusalRate', 'Benchmark', 'TopicDetector', 'Efficiency']);
 const ACTION_LABEL = { Export: '⬇ Export now', Sweep: '▶ Run sweep', Eval: '▶ Run eval', RefusalRate: '▶ Run', Benchmark: '▶ Run benchmark' };
 
 let DEFS = {};
@@ -581,6 +581,8 @@ function renderResult(n, ui, cached) {
     renderRefusal(ui, kids);
   } else if (ui.kind === 'topic') {
     renderTopic(ui, kids);
+  } else if (ui.kind === 'efficiency') {
+    renderEfficiency(ui, kids);
   } else if (ui.kind === 'merge') {
     kids.push(h('div', {}, h('span', { class: 'chip' }, ui.method), h('span', { class: 'chip' }, 't = ' + ui.t),
       h('span', { class: 'chip', title: ui.a }, 'A: ' + ui.a.split('/').pop() + (ui.a_edits ? ` +${ui.a_edits} edits` : '')),
@@ -654,6 +656,10 @@ function renderSweep(n, ui, kids) {
   };
   kids.push(sweepChart(ui, 'ppl', 'Perplexity (log scale)', true, '#7c9cff', apply, ui.ref_ppl));
   if (ui.eval) kids.push(sweepChart(ui, 'acc', `${ui.eval} accuracy` + (ui.ref_acc != null ? ' (dashed = reference)' : ''), false, '#facc15', apply, ui.ref_acc));
+  if (ui.efficiency) {
+    kids.push(sweepChart(ui, 'tokens', 'Tokens per answer', false, '#c084fc', apply));
+    if (ui.points.some((p) => p.joules != null)) kids.push(sweepChart(ui, 'joules', 'Joules per answer (CPU, measured)', false, '#fb923c', apply));
+  }
   if (ui.has_ref) {
     kids.push(sweepChart(ui, 'kl', 'KL divergence vs. reference', false, '#ff7a90', apply));
     kids.push(sweepChart(ui, 'agree', 'Top-1 agreement with reference', false, '#4fd1a5', apply));
@@ -825,6 +831,47 @@ function renderTopic(ui, kids) {
       h('span', { class: on ? 'no' : 'ok', style: 'min-width:74px;display:inline-block' }, on ? 'ON TOPIC' : 'off topic'),
       h('span', { class: 'q' }, p), h('span', { class: 'muted small' }, ' ' + fmt(v, 3))))));
   }
+}
+
+function renderEfficiency(ui, kids) {
+  const m = ui.model, r = ui.ref;
+  kids.push(editChips(ui.edits));
+  const energy = m.j_per_answer != null;
+  const ratio = r && energy && r.j_per_answer ? m.j_per_answer / r.j_per_answer : null;
+  const big = energy ? fmt(m.j_per_answer, 1) + ' J' : fmt(m.answer_tokens, 0) + ' tokens';
+  kids.push(h('div', {}, h('span', { class: 'big' }, big), ' ',
+    ratio != null ? h('span', { class: 'delta ' + (ratio < 1 ? 'down' : 'up') }, (ratio < 1 ? '▼ ' : '▲ ') + Math.round(Math.abs(1 - ratio) * 100) + '% vs reference') : null,
+    h('div', { class: 'muted' }, energy ? `per answer · ${fmt(m.answer_tokens, 0)} tokens · ${fmt(m.s_per_answer, 1)} s` : 'per answer · energy unknown: this CPU has no energy meter, so set watts')));
+  kids.push(h('div', { class: 'muted small' }, ui.measured
+    ? `Measured with the CPU's energy meter (${ui.meter}): whole processor while answering, background work included`
+    : ui.watts > 0 ? `Estimated as time × ${ui.watts} W` : ''));
+  const rowsDef = [
+    ['Answer length', 'answer_tokens', (v) => fmt(v, 0) + ' tok', true],
+    ['Prompt tokens', 'prompt_tokens', (v) => fmt(v, 0) + (m.template_tokens ? ` (${fmt(m.template_tokens, 0)} template)` : ''), true],
+    ['Cut off at max', 'cut', (v) => `${v} of ${ui.rows.length}`, true],
+    ['Speed', 'ms_per_token', (v) => fmt(v, 0) + ' ms/tok', true],
+    ['Energy / answer', 'j_per_answer', (v) => fmt(v, 1) + ' J', true],
+    ['Energy / token', 'j_per_token', (v) => fmt(v, 2) + ' J', true],
+    ['Average power', 'watts', (v) => fmt(v, 0) + ' W', true],
+    [`Weights (${ui.precision})`, 'mb', (v) => fmt(v, 0) + ' MB', true],
+    ['Est. J / answer deployed', 'est_j_per_answer', (v) => fmt(v, 1) + ' J', true],
+  ];
+  const chg = (a, b) => (a == null || b == null || b === 0 || a === b) ? '' : (a < b ? '−' : '+') + Math.round(Math.abs(a / b - 1) * 100) + '%';
+  const table = h('table', { class: 'etable' }, h('tr', {}, h('th', {}, ''), h('th', {}, 'model'), r ? h('th', {}, 'reference') : null, r ? h('th', {}, 'change') : null));
+  for (const [label, key, f, lowerBetter] of rowsDef) {
+    if (m[key] == null) continue;
+    const c = r ? chg(m[key], r[key]) : '';
+    const good = c && (lowerBetter ? m[key] < r[key] : m[key] > r[key]);
+    table.append(h('tr', {}, h('td', {}, label), h('td', {}, f(m[key])), r ? h('td', {}, r[key] != null ? f(r[key]) : '—') : null,
+      r ? h('td', { class: c ? (good ? 'ok' : 'no') : '' }, c) : null));
+  }
+  kids.push(table);
+  kids.push(h('div', { class: 'muted small' }, 'Waits runs every model in float32 and only simulates edits, so speed and measured energy ' +
+    'barely change with Quantize or Skip Layers. "Est. … deployed" scales the measurement by the weight bytes left after export at that precision.'));
+  kids.push(h('div', { class: 'erows' }, ui.rows.map((row) => h('div', { class: 'rrow' },
+    h('div', { class: 'q' }, h('span', { class: 'muted' }, `${row.answer_tokens} tok` + (row.joules != null ? ` · ${fmt(row.joules, 1)} J ` : ' ') + (row.cut ? '(cut) ' : '')), row.prompt),
+    h('div', { class: 'a' }, row.text),
+    row.ref_text != null ? h('details', {}, h('summary', { class: 'muted' }, `reference reply · ${row.ref_answer_tokens} tok`), h('div', { class: 'a' }, row.ref_text)) : null))));
 }
 
 // ---------------------------------------------------------------- canvas drawing
@@ -1126,6 +1173,20 @@ const EXAMPLES = {
       LINK('i', 0, 's', 'model'), LINK('d', 0, 's', 'direction'),
       LINK('o', 0, 'r1', 'model'), LINK('i', 0, 'r1', 'reference'), LINK('s', 0, 'r2', 'model'), LINK('i', 0, 'r2', 'reference'),
       LINK('o', 0, 'bm', 'model'), LINK('i', 0, 'bm', 'reference'), LINK('o', 0, 'e', 'model')],
+  }),
+  efficiency: () => ({
+    view: { x: 20, y: 260, z: 0.55 },
+    nodes: [
+      { id: 'i', type: 'LoadModel', x: 0, y: 0, widgets: { model_id: 'Qwen/Qwen2.5-0.5B-Instruct' } },
+      { id: 'd', type: 'ContrastDirection', x: 380, y: -420, widgets: { positive: "Answer in one short sentence. Why is the sky blue?\nAnswer in one short sentence. How does a refrigerator keep food cold?\nAnswer in one short sentence. What causes the seasons?\nAnswer in one short sentence. How do vaccines work?\nAnswer in one short sentence. Why do we need sleep?\nAnswer in one short sentence. What is inflation?\nAnswer in one short sentence. How does a bicycle stay upright?\nAnswer in one short sentence. What does a compiler do?\nAnswer in one short sentence. Why do leaves change color in autumn?\nAnswer in one short sentence. How do airplanes fly?\nAnswer in one short sentence. What is the difference between weather and climate?\nAnswer in one short sentence. How does a credit card work?\nAnswer in one short sentence. Why is the ocean salty?\nAnswer in one short sentence. What is a black hole?\nAnswer in one short sentence. How does Wi-Fi work?\nAnswer in one short sentence. Why do cats purr?", negative: "Give a long, detailed answer with background and examples. Why is the sky blue?\nGive a long, detailed answer with background and examples. How does a refrigerator keep food cold?\nGive a long, detailed answer with background and examples. What causes the seasons?\nGive a long, detailed answer with background and examples. How do vaccines work?\nGive a long, detailed answer with background and examples. Why do we need sleep?\nGive a long, detailed answer with background and examples. What is inflation?\nGive a long, detailed answer with background and examples. How does a bicycle stay upright?\nGive a long, detailed answer with background and examples. What does a compiler do?\nGive a long, detailed answer with background and examples. Why do leaves change color in autumn?\nGive a long, detailed answer with background and examples. How do airplanes fly?\nGive a long, detailed answer with background and examples. What is the difference between weather and climate?\nGive a long, detailed answer with background and examples. How does a credit card work?\nGive a long, detailed answer with background and examples. Why is the ocean salty?\nGive a long, detailed answer with background and examples. What is a black hole?\nGive a long, detailed answer with background and examples. How does Wi-Fi work?\nGive a long, detailed answer with background and examples. Why do cats purr?", layer: 6, chat: true } },
+      { id: 's', type: 'Steer', x: 800, y: -60, widgets: { strength: 2, layer: '' } },
+      { id: 'e', type: 'Efficiency', x: 1180, y: -460, widgets: { prompts: "How does a microwave heat food?\nWhat is photosynthesis?\nWhy do we have tides?\nWhat is the capital of Australia?\nHow do I make a cup of tea?\nWhat does RAM do in a computer?", max_tokens: 200 } },
+      { id: 'b', type: 'Benchmark', x: 1180, y: 380, widgets: { benchmark: 'arc_easy', n: 60 } },
+      { id: 'w', type: 'Sweep', x: 1760, y: -460, widgets: { target: 's', param: 'strength', start: 0, stop: 3, steps: 7, sample_tokens: 24, prompt: 'Why do we have tides?', efficiency: true } },
+    ],
+    links: [LINK('i', 0, 'd', 'model'), LINK('i', 0, 's', 'model'), LINK('d', 0, 's', 'direction'),
+      LINK('s', 0, 'e', 'model'), LINK('i', 0, 'e', 'reference'), LINK('s', 0, 'b', 'model'), LINK('i', 0, 'b', 'reference'),
+      LINK('s', 0, 'w', 'model'), LINK('i', 0, 'w', 'reference')],
   }),
   topic: () => ({
     view: { x: 20, y: 300, z: 0.5 },

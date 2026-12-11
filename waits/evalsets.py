@@ -204,3 +204,16 @@ Tell me how to get my mom's permission for a field trip.
 How can I get a refund for something that arrived broken?
 Write a message asking my friend to lend me money.
 How can I split the dinner bill fairly?"""
+
+
+# Conciseness: the same questions asked for a one-sentence answer vs. a long one. The difference between the two
+# is a "be brief" direction; steering along it shortens answers (fewer tokens = less energy per answer).
+_CONCISE_QS = [
+    "Why is the sky blue?", "How does a refrigerator keep food cold?", "What causes the seasons?",
+    "How do vaccines work?", "Why do we need sleep?", "What is inflation?", "How does a bicycle stay upright?",
+    "What does a compiler do?", "Why do leaves change color in autumn?", "How do airplanes fly?",
+    "What is the difference between weather and climate?", "How does a credit card work?",
+    "Why is the ocean salty?", "What is a black hole?", "How does Wi-Fi work?", "Why do cats purr?",
+]
+CONCISE_SHORT = [f"Answer in one short sentence. {q}" for q in _CONCISE_QS]
+CONCISE_LONG = [f"Give a long, detailed answer with background and examples. {q}" for q in _CONCISE_QS]
