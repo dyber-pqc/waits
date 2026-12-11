@@ -274,7 +274,7 @@ def n_contrast(model, positive, negative, layer, chat):
     with materialize(model) as lm:
         L = min(int(layer), lm.arch.n_layers - 1)
         d = A.residual_at(lm, pos, L, chat) - A.residual_at(lm, neg, L, chat)
-    key = hashlib.sha1(json.dumps([model.key, pos, neg, L, chat]).encode()).hexdigest()[:16]
+    key = hashlib.sha1(json.dumps([model.key, pos, neg, L, chat]).encode(), usedforsecurity=False).hexdigest()[:16]
     DIRECTIONS[key] = d.cpu()
     return (Direction(key, L, d.norm().item()),), {"kind": "direction", "layer": L, "norm": _r(d.norm().item())}
 
@@ -368,7 +368,7 @@ def n_topic(model, on_topic, off_topic, layer, chat, check):
     if marker is not None:
         thr_plain = _best_threshold(rp, rn)
         plain_acc = (sum(x > thr_plain for x in rp) + sum(x <= thr_plain for x in rn)) / (len(rp) + len(rn))
-    key = hashlib.sha1(json.dumps(["topic", model.key, pos, neg, L, chat]).encode()).hexdigest()[:16]
+    key = hashlib.sha1(json.dumps(["topic", model.key, pos, neg, L, chat]).encode(), usedforsecurity=False).hexdigest()[:16]
     DIRECTIONS[key] = d.cpu()
     TOPICS[key] = {"threshold": thr, "threshold_plain": thr_plain, "chat_marker": marker, "layer": L}
     spread = (torch.tensor(sp).var() + torch.tensor(sn).var()).div(2).sqrt().item() + 1e-8
@@ -423,7 +423,7 @@ def n_generate(model, prompt, max_tokens, temperature, top_p, seed, chat):
     with materialize(model) as lm:
         pids = A.build_prompt_ids(lm, prompt, chat)
         ids, text, toks = A.generate(lm, pids, max_tokens, temperature, top_p, seed)
-    g = Generation(hashlib.sha1(json.dumps([model.key, pids, ids]).encode()).hexdigest()[:16],
+    g = Generation(hashlib.sha1(json.dumps([model.key, pids, ids]).encode(), usedforsecurity=False).hexdigest()[:16],
                    model, tuple(pids), tuple(ids), text)
     return (g,), {"kind": "generation", "text": text, "tokens": toks, "edits": model.describe()}
 
@@ -988,7 +988,7 @@ def _evaluator(nodes: dict, emit: Callable[[dict], None]):
         for w in nd.widgets:
             args[w["name"]] = _coerce(w, (n.get("widgets") or {}).get(w["name"]))
         key = hashlib.sha1(json.dumps([nd.type, {k: _vkey(v) for k, v in args.items()}],
-                                      sort_keys=True, default=str).encode()).hexdigest()
+                                      sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
         if nd.wants_ctx:
             args["_ctx"] = Ctx(nid, nodes, emit)
         if not nd.manual and key in _CACHE and _still_valid(_CACHE[key][0]):

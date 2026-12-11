@@ -52,7 +52,8 @@ def _fetch_page(dataset: str, config: str, split: str, offset: int) -> dict:
     q = urllib.parse.urlencode({"dataset": dataset, "config": config, "split": split, "offset": offset, "length": PAGE})
     req = urllib.request.Request(f"{API}?{q}", headers={"User-Agent": "waits-desktop"})
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        # Bandit B310 reviewed: a fixed https URL of the Hugging Face datasets API
+        with urllib.request.urlopen(req, timeout=60) as r:  # nosec B310
             data = json.loads(r.read().decode("utf-8"))
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"Couldn't download {dataset} ({config}) from Hugging Face: {e}") from e

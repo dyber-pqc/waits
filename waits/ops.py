@@ -24,7 +24,7 @@ DIRECTIONS: dict[str, torch.Tensor] = {}
 
 
 def _h(obj) -> str:
-    return hashlib.sha1(json.dumps(obj, sort_keys=True).encode()).hexdigest()[:16]
+    return hashlib.sha1(json.dumps(obj, sort_keys=True).encode(), usedforsecurity=False).hexdigest()[:16]
 
 
 @dataclass(frozen=True)

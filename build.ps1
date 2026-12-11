@@ -6,7 +6,7 @@ param([switch]$Shortcut, [switch]$Zip)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $py = ".venv\Scripts\python.exe"
-& $py -m pip install -q pyinstaller==6.22.3 pywebview==6.2.1 pillow==13.0.0 pywinpty==3.1.2 anthropic==2.20.0
+& $py -m pip install -q pyinstaller==6.22.3 pywebview==6.2.1 pillow==13.0.0 pywinpty==3.1.2 anthropic==2.20.0 filelock==4.5.1 "setuptools>=84.1.0"
 & $py -m PyInstaller packaging\waits.spec --noconfirm --distpath dist --workpath build\pyinstaller
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 $exe = Join-Path $PSScriptRoot "dist\Waits\Waits.exe"

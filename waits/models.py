@@ -100,10 +100,11 @@ class Loaded:
 
         self.id = model_id
         self.device, self.dtype = pick_device()
-        self.tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
+        # Bandit B615 reviewed: the user picks the model and wants its current version; no remote code runs
+        self.tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)  # nosec B615
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.model = AutoModelForCausalLM.from_pretrained(model_id, dtype=self.dtype, trust_remote_code=False)
+        self.model = AutoModelForCausalLM.from_pretrained(model_id, dtype=self.dtype, trust_remote_code=False)  # nosec B615
         self.model.to(self.device).eval()
         self.arch = Arch(self.model)
         self._param_index = None

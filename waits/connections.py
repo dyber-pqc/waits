@@ -275,7 +275,8 @@ def http_json(url: str, body: dict | None = None, headers: dict | None = None, t
                                  headers={"Content-Type": "application/json", "User-Agent": "waits-desktop",
                                           **(headers or {})}, method="POST" if body is not None else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (address comes from a saved connection)
+        # Bandit B310 reviewed: http(s) only; the address comes from a saved connection (_check_url) or a preset
+        with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310
             return json.loads(r.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:800]

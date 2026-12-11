@@ -136,6 +136,24 @@ def main():
     if "server" in state:
         state["server"].should_exit = True
     print("=== Waits closed ===")
+    _exit_soon()
+
+
+def _exit_soon(grace: float = 4.0):
+    """The window is closed, so the app must end. Normal shutdown waits for every non-daemon thread (a download,
+    a library's worker pool), which can leave a windowless Waits running and its files locked. Give it a few
+    seconds, then close any terminals and end the process."""
+    def force():
+        time.sleep(grace)
+        try:
+            from waits import terminal
+            terminal._close_all()
+        except Exception:  # noqa: BLE001
+            pass
+        sys.stdout.flush()
+        os._exit(0)
+
+    threading.Thread(target=force, daemon=True).start()
 
 
 if __name__ == "__main__":

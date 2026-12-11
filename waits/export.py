@@ -177,7 +177,7 @@ def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str
         progress(2, 4, "verifying reload")
         from transformers import AutoModelForCausalLM
 
-        m2 = AutoModelForCausalLM.from_pretrained(out, dtype=torch.float32).eval()
+        m2 = AutoModelForCausalLM.from_pretrained(out, dtype=torch.float32).eval()  # nosec B615
         with torch.no_grad():
             got = m2(ref[0]).logits[0].float()
         diff = (got - ref[1]).abs().max().item()
