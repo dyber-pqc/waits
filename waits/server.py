@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import queue
+import re
 import secrets
 import subprocess
 import sys
@@ -246,17 +247,20 @@ def api_diffmap(req: DiffReq):
 
 
 class RevealReq(BaseModel):
-    path: str
+    name: str
+
+
+_EXPORT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,199}$")  # what export.safe_name produces
 
 
 @app.post("/api/reveal")
 def api_reveal(req: RevealReq):
-    """Open an export folder in the OS file manager (only folders under exports/)."""
-    if req.path.strip().startswith(("\\\\", "//")):
+    """Open one export's folder in the OS file manager. Takes the export's name, never a path."""
+    if not _EXPORT_NAME.match(req.name) or ".." in req.name:
         raise HTTPException(400, "not an export folder")
-    p = Path(req.path).resolve()
-    root = EXPORT_DIR.resolve()
-    if (root not in p.parents and p != root) or not p.is_dir():
+    names = {p.name: p for p in EXPORT_DIR.iterdir() if p.is_dir()} if EXPORT_DIR.is_dir() else {}
+    p = names.get(req.name)
+    if p is None:
         raise HTTPException(400, "not an export folder")
     if sys.platform == "win32":
         os.startfile(p)  # noqa: S606

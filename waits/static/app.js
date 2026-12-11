@@ -105,7 +105,7 @@ function dotPos(dot) {
 // ---------------------------------------------------------------- nodes
 function addNode(type, x, y, widgets = {}, id = null, extra = null) {
   const def = DEFS[type];
-  if (!def) { console.warn('unknown node', type); return null; }
+  if (!def) { console.warn('unknown node type', JSON.stringify(String(type)).slice(0, 80)); return null; }
   id = id || String(S.nextId++);
   S.nextId = Math.max(S.nextId, (+id || 0) + 1);
   const n = { id, type, x, y, widgets: {}, el: null, def, title: '', color: '', bypass: false, collapsed: false, pinned: false };
@@ -997,7 +997,7 @@ function renderExport(ui, kids) {
   const cmd = `ollama create ${ui.name.toLowerCase()} -f "${ui.path}${ui.path.includes('\\') ? '\\' : '/'}Modelfile"`;
   kids.push(h('div', { class: 'path', title: 'Ollama imports safetensors folders for supported architectures; GGUF works everywhere' }, cmd));
   kids.push(h('div', { class: 'row' },
-    h('button', { onclick: () => fetch('/api/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path: ui.path }) }) }, 'Open folder'),
+    h('button', { onclick: () => fetch('/api/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: ui.name }) }) }, 'Open folder'),
     h('button', { onclick: (e) => { navigator.clipboard.writeText(cmd); e.target.textContent = 'Copied'; } }, 'Copy Ollama command'),
     h('button', { onclick: (e) => { navigator.clipboard.writeText(ui.path); e.target.textContent = 'Copied'; } }, 'Copy path')));
 }

@@ -52,8 +52,8 @@ assert c.get("/api/params", params={"model_id": "\\\\attacker\\share\\m"}, heade
 print("3) docs off; network paths and junk model ids rejected", flush=True)
 
 # 4) /api/reveal only opens folders inside exports/
-for bad in ("C:/Windows", "\\\\attacker\\share", str(Path(__file__))):
-    assert c.post("/api/reveal", json={"path": bad}, headers=T).status_code == 400, bad
+for bad in ("C:/Windows", "\\\\attacker\\share", str(Path(__file__)), "..", "../waits", "no-such-export"):
+    assert c.post("/api/reveal", json={"name": bad}, headers=T).status_code == 400, bad
 print("4) reveal refuses paths outside exports/ and network paths", flush=True)
 
 # 5) numeric limits are enforced on the server, not only in the UI
