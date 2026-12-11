@@ -5,6 +5,8 @@ engine snapshots the tensors an edit touches, applies the edit, runs, then resto
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import re
 import threading
 from collections import OrderedDict
@@ -98,10 +100,10 @@ class Loaded:
 
         self.id = model_id
         self.device, self.dtype = pick_device()
-        self.tokenizer = AutoTokenizer.from_pretrained(model_id)
+        self.tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=False)
         if self.tokenizer.pad_token is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        self.model = AutoModelForCausalLM.from_pretrained(model_id, dtype=self.dtype)
+        self.model = AutoModelForCausalLM.from_pretrained(model_id, dtype=self.dtype, trust_remote_code=False)
         self.model.to(self.device).eval()
         self.arch = Arch(self.model)
         self._param_index = None
@@ -138,7 +140,29 @@ _CACHE: "OrderedDict[str, Loaded]" = OrderedDict()
 MAX_LOADED = 3
 
 
+_HF_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?$")
+
+
+def check_model_id(model_id: str) -> str:
+    """A Hugging Face repo id ("org/name") or an existing local folder. Never a network path."""
+    mid = (model_id or "").strip()
+    if not mid:
+        raise ValueError("No model id given")
+    if mid.startswith(("\\\\", "//")):
+        raise ValueError("Network paths aren't allowed as models")
+    if _HF_ID.match(mid) and ".." not in mid:
+        return mid
+    p = Path(mid).expanduser()
+    if p.is_dir():
+        r = p.resolve()
+        if str(r).startswith(("\\\\", "//")):
+            raise ValueError("Network paths aren't allowed as models")
+        return str(r)
+    raise ValueError(f"Not a Hugging Face model id (like org/name) or a local model folder: {mid!r}")
+
+
 def get_model(model_id: str) -> Loaded:
+    model_id = check_model_id(model_id)
     with MODEL_LOCK:
         if model_id in _CACHE:
             _CACHE.move_to_end(model_id)

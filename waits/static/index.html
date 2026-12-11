@@ -10,38 +10,58 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<header id="bar">
-  <button class="brand" id="brand" title="About Waits"><img src="/static/logo.svg" alt=""> Waits <span class="sub">open-weight lab</span></button>
+<header id="top">
+  <button class="brand" id="brand" title="About Waits"><img src="/static/logo.svg" alt=""><span>Waits</span></button>
   <span class="dyber" title="Built by Dyber">Built by Dyber</span>
-  <button id="btn-run" class="primary" title="Ctrl+Enter">▶ Run</button>
-  <label class="toggle" title="Re-run automatically when you change a value"><input type="checkbox" id="auto"> Live</label>
-  <span id="status">Ready</span>
+  <div id="tabs" role="tablist" aria-label="Open workflows"></div>
+  <button id="tab-new" class="ibtn" title="New workflow (Alt+N)" aria-label="New workflow"></button>
   <div class="spacer"></div>
-  <button id="btn-add" title="Double-click the canvas too">+ Node</button>
-  <select id="examples" title="Load a ready-made graph (replaces the current one)">
-    <option value="">Examples…</option>
-    <option value="starter">Steering, sweep &amp; export</option>
-    <option value="merge">Merge base + instruct</option>
-    <option value="evals">Score an edit with evals</option>
-    <option value="restrictions">Remove / add restrictions (Qwen 0.5B)</option>
-    <option value="topic">Restrict one topic: medical advice (Qwen 0.5B)</option>
-        <option value="efficiency">Shorter answers, less energy (Qwen 0.5B)</option>
-  </select>
-  <button id="btn-export" title="Download this graph as JSON">Save graph</button>
-  <button id="btn-import" title="Load a graph JSON file">Open graph</button>
-  <button id="btn-clear">Clear</button>
-  <button id="btn-weights" class="on">Weights ▸</button>
-  <input type="file" id="file" accept=".json" hidden>
+  <button id="btn-props" class="ibtn" title="Show or hide the node panel (P)" aria-label="Toggle node panel"></button>
 </header>
-<main>
-  <div id="canvas">
-    <div id="world"><svg id="wires"></svg></div>
-    <div id="hint">Drag from an output dot to an input to connect · Double-click to add a node · Scroll to zoom · Drag background to pan · Del removes</div>
-  </div>
-  <aside id="panel">
+
+<nav id="rail" aria-label="Panels">
+  <div class="rtop"></div>
+  <div class="rbot"></div>
+</nav>
+
+<aside id="side" hidden>
+  <div class="sh"><h2 id="side-title"></h2><button class="ibtn" id="side-close" title="Close" aria-label="Close panel"></button></div>
+
+  <section class="sp" data-p="nodes">
+    <input id="lib-q" class="search" placeholder="Search nodes…" spellcheck="false">
+    <div class="muted small pad">Drag a node onto the canvas, or click it to add it in the middle.</div>
+    <div id="lib"></div>
+  </section>
+
+  <section class="sp" data-p="models">
+    <div class="pad">
+      <div class="row"><input id="mdl-id" placeholder="Hugging Face id, e.g. Qwen/Qwen2.5-0.5B-Instruct" spellcheck="false"><button id="mdl-add">Use</button></div>
+      <div class="muted small">Sets the selected Load Model node, or adds a new one.</div>
+    </div>
+    <h3 class="sub">In this workflow</h3><div id="mdl-graph" class="list"></div>
+    <h3 class="sub">Downloaded <span class="muted" id="mdl-total"></span></h3><div id="mdl-cache" class="list"></div>
+    <h3 class="sub">Suggested small models</h3><div id="mdl-sugg" class="list"></div>
+  </section>
+
+  <section class="sp" data-p="workflows">
+    <div class="pad row wrap">
+      <button id="wf-save">Save</button><button id="wf-saveas">Save as…</button>
+      <button id="btn-import">Open file…</button><button id="btn-export">Download JSON</button>
+      <button id="btn-clear" class="danger">Clear canvas</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+    <h3 class="sub">Saved in this app</h3>
+    <div id="wf-list" class="list"></div>
+  </section>
+
+  <section class="sp" data-p="templates">
+    <div class="muted small pad">Ready-made workflows. Each opens in a new tab.</div>
+    <div id="tpl"></div>
+  </section>
+
+  <section class="sp" data-p="weights" id="panel">
     <div class="ph">
-      <h2>Weights</h2>
-      <div class="row"><input id="pm-model" placeholder="model id"><button id="pm-load">Load</button></div>
+      <div class="row"><input id="pm-model" placeholder="model id" spellcheck="false"><button id="pm-load">Load</button></div>
       <div id="pm-summary" class="muted"></div>
     </div>
     <section>
@@ -62,13 +82,71 @@
     </section>
     <section>
       <h3>All tensors</h3>
-      <input id="pm-filter" placeholder="filter (e.g. layers.3. or mlp)">
+      <input id="pm-filter" placeholder="filter (e.g. layers.3. or mlp)" spellcheck="false">
       <div id="pm-list"></div>
     </section>
-  </aside>
+  </section>
+
+  <section class="sp" data-p="queue">
+    <div class="pad row"><button id="q-clear">Clear history</button></div>
+    <div id="q-list" class="list"></div>
+  </section>
+
+  <section class="sp" data-p="console">
+    <div class="pad row"><button id="con-clear">Clear</button><label class="toggle"><input type="checkbox" id="con-err"> Errors only</label></div>
+    <div id="con"></div>
+  </section>
+
+  <section class="sp" data-p="shortcuts"><div id="keys" class="pad"></div></section>
+
+  <section class="sp" data-p="settings"><div id="prefs" class="pad"></div></section>
+</aside>
+
+<main id="stage">
+  <div id="canvas">
+    <div id="world"><svg id="wires"></svg></div>
+  </div>
+
+  <div id="runbar" class="float">
+    <div class="split">
+      <button id="btn-run" class="primary" title="Run the workflow (Ctrl+Enter)"><i data-icon="play"></i>Run</button>
+      <button id="btn-run-more" class="primary caret" title="More run options" aria-label="More run options"><i data-icon="down"></i></button>
+    </div>
+    <label class="toggle" title="Re-run automatically when you change a value (skips slow nodes)"><input type="checkbox" id="auto"> Live</label>
+    <button id="btn-cancel" class="ibtn" title="Stop the current run and clear the queue (Ctrl+.)" aria-label="Stop" disabled></button>
+    <button id="btn-queue" class="pill" title="Job queue">0 active</button>
+  </div>
+  <div id="runmenu" class="menu float" hidden></div>
+  <div id="queuepop" class="float" hidden>
+    <div class="qh"><b>Job queue</b><span class="spacer"></span><button id="qp-clear" class="link">Clear history</button></div>
+    <div id="qp-list"></div>
+  </div>
+
+  <div id="seltools" class="float" hidden></div>
+
+  <canvas id="minimap" class="float" width="220" height="140" title="Click or drag to move the view"></canvas>
+  <div id="zoombar" class="float">
+    <button class="ibtn" id="z-fit" title="Fit everything in view (.)" aria-label="Fit view"></button>
+    <button class="ibtn" id="z-out" title="Zoom out (-)" aria-label="Zoom out"></button>
+    <button id="z-pct" class="pill" title="Reset to 100%">100%</button>
+    <button class="ibtn" id="z-in" title="Zoom in (=)" aria-label="Zoom in"></button>
+    <span class="sep"></span>
+    <button class="ibtn" id="z-map" title="Minimap (M)" aria-label="Toggle minimap"></button>
+    <button class="ibtn" id="z-links" title="Show or hide links (L)" aria-label="Toggle links"></button>
+  </div>
+  <div id="stats"><span id="st-count"></span><span id="status">Ready</span></div>
 </main>
-<div id="search" hidden><input placeholder="Search nodes…"><div class="results"></div></div>
-<div id="ctx" hidden></div>
+
+<aside id="props" hidden>
+  <div class="ph2"><input id="pr-title" spellcheck="false" aria-label="Node title"><button class="ibtn" id="pr-close" title="Close (P)" aria-label="Close node panel"></button></div>
+  <div class="ptabs" role="tablist">
+    <button data-t="params" class="on">Parameters</button><button data-t="info">Info</button><button data-t="node">Node</button>
+  </div>
+  <div id="pr-body"></div>
+</aside>
+
+<div id="search" hidden><input placeholder="Search nodes…" spellcheck="false"><div class="results"></div></div>
+<div id="ctx" class="menu" hidden></div>
 <div id="about" hidden>
   <div class="card">
     <img src="/static/logo.svg" alt="A cartoon brain lifting a barbell made of weight matrices">

@@ -5,6 +5,9 @@ exports/
 build/
 dist/
 .cache/
-.claude/settings.local.json
+.claude/
 *.log
 .DS_Store
+webview/
+browser-profile/
+cache/

@@ -17,7 +17,11 @@ def main():
     ap.add_argument("--port", type=int, default=8199)
     ap.add_argument("--desktop", action="store_true", help="open in a native window (pywebview)")
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--allow-remote", action="store_true",
+                    help="allow a non-loopback --host (anyone who can reach it can run code paths on this machine)")
     a = ap.parse_args()
+    if a.host not in ("127.0.0.1", "localhost", "::1") and not a.allow_remote:
+        ap.error(f"--host {a.host} would expose Waits to other machines; add --allow-remote if you really mean it")
     url = f"http://{a.host}:{a.port}"
 
     if a.desktop:

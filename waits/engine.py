@@ -20,6 +20,7 @@ from typing import Any, Callable
 import torch
 
 from . import analysis as A
+from .cancel import CANCEL, Cancelled, check_cancel
 from .models import DEFAULT_MODEL, get_model, parse_index_set
 from .ops import DIRECTIONS, TOPICS, Direction, ModelSpec, materialize
 
@@ -78,6 +79,7 @@ class Ctx:
     emit: Callable[[dict], None]
 
     def progress(self, done, total, note=""):
+        check_cancel()
         self.emit({"event": "progress", "node": self.node_id, "done": done, "total": total, "note": note})
 
 
@@ -768,15 +770,15 @@ def n_sweep(model, reference, target, param, start, stop, steps, text, sample_to
       [W_text("name", "my-edit", hint="folder name under exports/ (overwritten if it exists)"),
        W_choice("dtype", "float16", ["float16", "bfloat16", "float32"]),
        W_bool("verify", True, hint="reload the files and check they reproduce the in-app model"),
-       W_choice("gguf", "off", ["off", "f16", "bf16", "q8_0"], hint="also write a GGUF (needs llama.cpp)"),
-       W_text("llama_cpp", "", hint="llama.cpp folder, for GGUF (or set LLAMA_CPP_DIR)")],
+       W_choice("gguf", "off", ["off", "f16", "bf16", "q8_0"],
+                hint="also write a GGUF: needs a llama.cpp checkout, set with the LLAMA_CPP_DIR environment variable")],
       output_node=True, manual=True,
       desc="Save the edited model as a standard Hugging Face folder (safetensors + config + tokenizer) "
            "with a Modelfile for Ollama. Steering and skipped layers are baked in where possible.")
-def n_export(model, name, dtype, verify, gguf, llama_cpp, _ctx):
+def n_export(model, name, dtype, verify, gguf, _ctx):
     from .export import export_model
 
-    r = export_model(model, name, dtype, verify, gguf, llama_cpp, lambda d, t, note="": _ctx.progress(d, t, note))
+    r = export_model(model, name, dtype, verify, gguf, lambda d, t, note="": _ctx.progress(d, t, note))
     return (), {"kind": "export", **r}
 
 
@@ -798,6 +800,13 @@ def _coerce(wdef: dict, v):
     k = wdef["kind"]
     if k in ("slider", "number"):
         v = float(v)
+        if v != v:  # NaN
+            v = float(wdef["default"])
+        # limits are enforced here too, not just by the UI (a crafted graph could ask for huge jobs)
+        if wdef.get("min") is not None:
+            v = max(v, float(wdef["min"]))
+        if wdef.get("max") is not None:
+            v = min(v, float(wdef["max"]))
         if wdef.get("step", 1) >= 1 and float(wdef["default"]).is_integer():
             v = int(round(v))
         return v
@@ -819,6 +828,7 @@ def run_graph(graph: dict, emit: Callable[[dict], None], only=None, skip_heavy=F
     skip_heavy: leave out heavy nodes (Live mode). Manual nodes run only when listed in `only`.
     """
     nodes = graph["nodes"]
+    CANCEL.clear()
     ev, visiting = _evaluator(nodes, emit)
 
     if only:
@@ -837,6 +847,9 @@ def run_graph(graph: dict, emit: Callable[[dict], None], only=None, skip_heavy=F
         try:
             ev(nid)
             ok += 1
+        except Cancelled:
+            emit({"event": "cancelled"})
+            break
         except NodeError as e:
             visiting.clear()
             emit({"event": "error", "node": e.node_id, "message": str(e)})
@@ -900,10 +913,11 @@ def _evaluator(nodes: dict, emit: Callable[[dict], None]):
             if ui is not None:
                 emit({"event": "result", "node": nid, "ui": ui, "cached": True})
         else:
+            check_cancel()
             emit({"event": "start", "node": nid, "title": nd.title})
             try:
                 outs, ui = nd.fn(**args)
-            except NodeError:
+            except (NodeError, Cancelled):
                 raise
             except Exception as e:  # noqa: BLE001
                 traceback.print_exc()

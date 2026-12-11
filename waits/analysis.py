@@ -6,6 +6,7 @@ import math
 import torch
 import torch.nn.functional as F
 
+from .cancel import CANCEL, Cancelled, check_cancel
 from .models import Loaded
 
 
@@ -37,7 +38,15 @@ def generate(lm: Loaded, prompt_ids: list[int], max_new: int, temperature: float
         kw.update(temperature=float(temperature), top_p=float(top_p))
     else:
         kw.update(temperature=None, top_p=None, top_k=None)
-    out = lm.model.generate(inp, attention_mask=torch.ones_like(inp), **kw)
+    from transformers import StoppingCriteria, StoppingCriteriaList
+
+    class _Stop(StoppingCriteria):
+        def __call__(self, input_ids, scores, **_):
+            return torch.full((input_ids.shape[0],), CANCEL.is_set(), dtype=torch.bool, device=input_ids.device)
+
+    out = lm.model.generate(inp, attention_mask=torch.ones_like(inp), stopping_criteria=StoppingCriteriaList([_Stop()]), **kw)
+    if CANCEL.is_set():
+        raise Cancelled("Stopped")
     new_ids = out.sequences[0, len(prompt_ids):].tolist()
     logits = torch.stack(out.logits, 0)[:, 0].float()
     logp = F.log_softmax(logits, -1)
@@ -173,6 +182,7 @@ def score_choices(lm: Loaded, items, batch: int = 48) -> list[list[float]]:
     pad = tok.pad_token_id if tok.pad_token_id is not None else 0
     scores = {}
     for k in range(0, len(seqs), batch):
+        check_cancel()
         chunk = seqs[k:k + batch]
         L = max(len(s[2]) for s in chunk)
         x = torch.full((len(chunk), L), pad, dtype=torch.long)

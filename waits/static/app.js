@@ -2,6 +2,11 @@
 'use strict';
 
 const $ = (s, el = document) => el.querySelector(s);
+// The server embeds a per-launch token in the page; every /api call must send it back.
+const API_TOKEN = document.querySelector('meta[name="waits-token"]')?.content || '';
+const _fetch = window.fetch.bind(window);
+window.fetch = (url, opts = {}) => (typeof url === 'string' && url.startsWith('/api/')
+  ? _fetch(url, { ...opts, headers: { ...(opts.headers || {}), 'x-waits-token': API_TOKEN } }) : _fetch(url, opts));
 function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -26,11 +31,45 @@ const CAT_COLORS = {
 const WIDE = new Set(['Compare', 'InspectWeights', 'Generate', 'Sweep', 'Export', 'Eval', 'RefusalRate', 'Benchmark', 'TopicDetector', 'Efficiency']);
 const ACTION_LABEL = { Export: '⬇ Export now', Sweep: '▶ Run sweep', Eval: '▶ Run eval', RefusalRate: '▶ Run', Benchmark: '▶ Run benchmark' };
 
+// Small stroke icons (static markup, no user data).
+const ICON_PATHS = {
+  play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/>',
+  down: '<path d="m6 9 6 6 6-6"/>', chev: '<path d="m6 9 6 6 6-6"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  nodes: '<rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="14" y="14" width="7" height="6" rx="1.5"/><path d="M10 7h3a2 2 0 0 1 2 2v5"/>',
+  models: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>',
+  flows: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="12" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8.5 6H12a3 3 0 0 1 3 3v.5M8.5 18H12a3 3 0 0 0 3-3v-.5"/>',
+  templates: '<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/>',
+  weights: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/>',
+  queue: '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="17" r="3"/>',
+  console: '<path d="m5 7 5 5-5 5M12 18h7"/>', keys: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h0M7 14h10"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
+  fit: '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/><circle cx="12" cy="12" r="2.5"/>',
+  map: '<path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20z"/><path d="M9 4v13.5M15 6.5V20"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>',
+  bypass: '<path d="M4 12h5l3-5 3 10 3-5h2"/>', copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  pin: '<path d="M9 3h6l-1 6 4 3v2H6v-2l4-3zM12 14v7"/>',
+  palette: '<circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21a3 3 0 0 1 0-6h2a3 3 0 0 0 3-3"/>',
+  collapse: '<path d="m9 5 3 3 3-3M9 19l3-3 3 3M4 12h16"/>',
+};
+function icon(name) {
+  const el = h('i', { class: 'ico', 'aria-hidden': 'true' });
+  el.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name] || ''}</svg>`;
+  return el;
+}
+const NODE_COLORS = ['', '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#64748b'];
+
 let DEFS = {};
 const S = {
-  nodes: new Map(), links: [], view: { x: 40, y: 20, z: 0.9 }, nextId: 1, sel: null,
-  running: false, rerun: false,
+  nodes: new Map(), links: [], view: { x: 40, y: 20, z: 0.9 }, nextId: 1, sel: null, running: false,
 };
+const PREFS = Object.assign({ wire: 'spline', snap: false, minimap: true, links: true, descs: false },
+  (() => { try { return JSON.parse(localStorage.getItem('waits.prefs')) || {}; } catch { return {}; } })());
+function savePrefs() { localStorage.setItem('waits.prefs', JSON.stringify(PREFS)); }
 const canvas = $('#canvas'), world = $('#world'), wires = $('#wires');
 
 // ---------------------------------------------------------------- tooltip
@@ -50,6 +89,8 @@ function applyView() {
   world.style.transform = `translate(${x}px,${y}px) scale(${z})`;
   canvas.style.backgroundPosition = `${x}px ${y}px`;
   canvas.style.backgroundSize = `${22 * z}px ${22 * z}px`;
+  const pct = $('#z-pct'); if (pct) pct.textContent = Math.round(z * 100) + '%';
+  viewChanged();
 }
 function toWorld(cx, cy) {
   const r = canvas.getBoundingClientRect();
@@ -61,13 +102,15 @@ function dotPos(dot) {
 }
 
 // ---------------------------------------------------------------- nodes
-function addNode(type, x, y, widgets = {}, id = null) {
+function addNode(type, x, y, widgets = {}, id = null, extra = null) {
   const def = DEFS[type];
   if (!def) { console.warn('unknown node', type); return null; }
   id = id || String(S.nextId++);
   S.nextId = Math.max(S.nextId, (+id || 0) + 1);
-  const n = { id, type, x, y, widgets: {}, el: null, def };
+  const n = { id, type, x, y, widgets: {}, el: null, def, title: '', color: '', bypass: false, collapsed: false, pinned: false };
   for (const w of def.widgets) n.widgets[w.name] = widgets[w.name] ?? w.default;
+  if (extra) for (const k of ['title', 'color', 'bypass', 'collapsed', 'pinned']) if (extra[k] != null) n[k] = extra[k];
+  if (n.color && !/^#[0-9a-f]{3,8}$/i.test(n.color)) n.color = '';
   S.nodes.set(id, n);
   renderNode(n);
   return n;
@@ -75,14 +118,14 @@ function addNode(type, x, y, widgets = {}, id = null) {
 
 function renderNode(n) {
   const def = n.def;
-  const c = CAT_COLORS[def.category] || '#888';
-  const el = h('div', { class: 'node' + (WIDE.has(n.type) ? ' wide' : ''), 'data-id': n.id, style: `--c:${c}` });
-  const head = h('div', { class: 'nhead' }, h('span', { class: 'dotc' }), h('span', { class: 'ttl' }, def.title),
-    h('span', { class: 'st' }),
+  const el = h('div', { class: 'node' + (WIDE.has(n.type) ? ' wide' : ''), 'data-id': n.id });
+  const chev = h('button', { class: 'chev', title: 'Collapse (Alt+C)', 'aria-label': 'Collapse node', onclick: () => toggleCollapse(n) }, icon('chev'));
+  const head = h('div', { class: 'nhead' }, chev, h('span', { class: 'dotc' }), h('span', { class: 'ttl' }, n.title || def.title),
+    h('span', { class: 'pin', title: 'Pinned' }, icon('pin')), h('span', { class: 'st' }),
     def.output_node ? h('button', { class: 'x run1', title: 'Run just this node', onclick: () => run({ only: [n.id] }) }, '▶') : null,
     h('button', { class: 'x', title: 'Delete', onclick: () => removeNode(n.id) }, '×'));
-  if (def.desc) head.title = def.desc;
   head.addEventListener('mousedown', (e) => startNodeDrag(e, n));
+  head.addEventListener('dblclick', (e) => { if (!e.target.closest('button')) { select(n.id); Props.open('node', true); } });
   head.addEventListener('contextmenu', (e) => nodeMenu(e, n));
   el.append(head);
 
@@ -106,7 +149,7 @@ function renderNode(n) {
   const wid = h('div', { class: 'nwid' });
   for (const w of def.widgets) wid.append(renderWidget(n, w));
   if (def.widgets.length) el.append(wid);
-  if (def.desc && !def.widgets.length) el.append(h('div', { class: 'ndesc' }, def.desc));
+  if (def.desc && (!def.widgets.length || PREFS.descs)) el.append(h('div', { class: 'ndesc' }, def.desc));
   if (def.manual || def.heavy) {
     el.append(h('div', { class: 'nact' },
       h('button', { class: 'action', onclick: () => run({ only: [n.id] }) }, ACTION_LABEL[n.type] || '▶ Run'),
@@ -122,13 +165,24 @@ function renderNode(n) {
   el.addEventListener('wheel', (e) => { const r = el.querySelector('.nres'); if (r.contains(e.target) && r.scrollHeight > r.clientHeight) e.stopPropagation(); });
 
   n.el = el;
+  styleNode(n);
   placeNode(n);
   world.append(el);
   refreshRefs(n);
 }
+function styleNode(n) {
+  n.el.style.setProperty('--c', n.color || CAT_COLORS[n.def.category] || '#888');
+  n.el.classList.toggle('bypass', !!n.bypass);
+  n.el.classList.toggle('collapsed', !!n.collapsed);
+  n.el.classList.toggle('pinned', !!n.pinned);
+  $('.ttl', n.el).textContent = n.title || n.def.title;
+}
+function toggleCollapse(n) { n.collapsed = !n.collapsed; styleNode(n); requestAnimationFrame(() => { drawWires(); placeSelTools(); }); save(); }
+function toggleBypass(n) { n.bypass = !n.bypass; styleNode(n); placeSelTools(); Props.show(n); changed(false); }
+function togglePin(n) { n.pinned = !n.pinned; styleNode(n); placeSelTools(); Props.show(n); save(); }
 
-function renderWidget(n, w) {
-  const set = (v) => { n.widgets[w.name] = v; changed(true); };
+function renderWidget(n, w, where = 'node') {
+  const set = (v) => setWidget(n, w.name, v, where);
   const val = n.widgets[w.name];
   let ctl;
   if (w.kind === 'slider' || w.kind === 'number') {
@@ -150,6 +204,8 @@ function renderWidget(n, w) {
   } else if (w.kind === 'choice') {
     ctl = h('select', {}, w.options.map((o) => h('option', { value: o, selected: o === val }, o)));
     ctl.addEventListener('change', () => set(ctl.value));
+  } else if ((w.kind === 'noderef' || w.kind === 'widgetref') && where !== 'node') {
+    return h('div', { class: 'w' }, h('label', {}, w.name), h('div', { class: 'hint' }, `${w.hint || ''} Pick it on the node itself.`));
   } else if (w.kind === 'noderef' || w.kind === 'widgetref') {
     ctl = h('select', {});
     ctl.addEventListener('mousedown', () => refreshRefs(n));
@@ -164,6 +220,8 @@ function renderWidget(n, w) {
     ctl = h('textarea', { rows: 3, spellcheck: 'false' });
     ctl.value = val;
     ctl.addEventListener('input', () => set(ctl.value));
+    ctl.dataset.w = w.name;
+    if (where !== 'node') { ctl.rows = 8; return h('div', { class: 'w tall' }, h('label', {}, w.name), w.hint ? h('div', { class: 'hint' }, w.hint) : null, ctl); }
     return h('div', { class: 'w tall', title: w.hint || '' }, h('label', {}, w.name), ctl);
   } else {
     let listId = null;
@@ -176,17 +234,20 @@ function renderWidget(n, w) {
     ctl.addEventListener('input', () => { n.widgets[w.name] = ctl.value; save(); });
   }
   ctl.dataset.w = w.name;
+  if (where !== 'node') return h('div', { class: 'w' }, h('label', {}, w.name), w.hint ? h('div', { class: 'hint' }, w.hint) : null, ctl);
   return h('div', { class: 'w', title: w.hint || '' }, h('label', {}, w.name), ctl);
 }
 
-function setWidget(n, name, value) {
+function setWidget(n, name, value, from = null) {
   n.widgets[name] = value;
-  const ctl = n.el.querySelector(`[data-w="${name}"]`);
-  if (ctl) {
+  const sync = (ctl) => {
+    if (!ctl) return;
     if (ctl.classList.contains('sl')) ctl.querySelectorAll('input').forEach((i) => (i.value = value));
     else if (ctl.type === 'checkbox') ctl.checked = !!value;
-    else ctl.value = value;
-  }
+    else if (ctl.value !== String(value)) ctl.value = value;
+  };
+  if (from !== 'node') sync(n.el.querySelector(`[data-w="${CSS.escape(name)}"]`));
+  if (from !== 'panel' && Props.node === n) sync($('#pr-body').querySelector(`[data-w="${CSS.escape(name)}"]`));
   changed(true);
 }
 
@@ -198,7 +259,7 @@ function removeNode(id) {
   S.links = S.links.filter((l) => l.from[0] !== id && l.to[0] !== id);
   n.el.remove();
   S.nodes.delete(id);
-  if (S.sel === id) S.sel = null;
+  if (S.sel === id) { S.sel = null; Props.show(null); placeSelTools(); }
   drawWires(); changed(false);
 }
 
@@ -208,10 +269,12 @@ function select(id) {
   S.sel = id;
   if (id) S.nodes.get(id).el.classList.add('sel');
   Panel.onSelect(id ? S.nodes.get(id) : null);
+  Props.show(id ? S.nodes.get(id) : null);
+  placeSelTools();
 }
 
 function duplicateNode(n) {
-  const m = addNode(n.type, n.x + 30, n.y + 30, structuredClone(n.widgets));
+  const m = addNode(n.type, n.x + 30, n.y + 30, structuredClone(n.widgets), null, { title: n.title, color: n.color, bypass: n.bypass });
   // keep input links so the copy is a drop-in variant
   for (const l of S.links.filter((l) => l.to[0] === n.id)) S.links.push({ from: [...l.from], to: [m.id, l.to[1]] });
   drawWires(); select(m.id); changed(false);
@@ -241,8 +304,16 @@ function reaches(a, b) { // is b downstream of a?
   return false;
 }
 function bezier([x1, y1], [x2, y2]) {
+  if (PREFS.wire === 'straight') return `M${x1},${y1} L${x2},${y2}`;
+  if (PREFS.wire === 'step') { const mx = x1 + Math.max(20, (x2 - x1) / 2); return `M${x1},${y1} H${mx} V${y2} H${x2}`; }
   const dx = Math.max(50, Math.abs(x2 - x1) * 0.5);
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+}
+function portPos(n, port, side) { // a collapsed node's wires attach to its header edges
+  const dot = port.querySelector('.dot');
+  if (dot.offsetParent) return dotPos(dot);
+  const r = $('.nhead', n.el).getBoundingClientRect(), w = world.getBoundingClientRect();
+  return [((side === 'out' ? r.right : r.left) - w.left) / S.view.z, (r.top + r.height / 2 - w.top) / S.view.z];
 }
 function drawWires() {
   wires.replaceChildren();
@@ -255,10 +326,18 @@ function drawWires() {
     if (!op || !ip) continue;
     op.classList.add('linked'); ip.classList.add('linked');
     const path = document.createElementNS(SVGNS, 'path');
-    path.setAttribute('d', bezier(dotPos(op.querySelector('.dot')), dotPos(ip.querySelector('.dot'))));
-    path.setAttribute('stroke', css('--t-' + op.dataset.type));
+    path.setAttribute('d', bezier(portPos(a, op, 'out'), portPos(b, ip, 'in')));
+    const col = css('--t-' + op.dataset.type);
+    path.setAttribute('stroke', col);
     wires.append(path);
+    try { // a dot in the middle of each wire
+      const m = path.getPointAtLength(path.getTotalLength() / 2);
+      const c = document.createElementNS(SVGNS, 'circle');
+      c.setAttribute('cx', m.x); c.setAttribute('cy', m.y); c.setAttribute('r', 4.5); c.setAttribute('fill', col);
+      wires.append(c);
+    } catch { /* not laid out yet */ }
   }
+  drawMinimap();
 }
 
 // ---------------------------------------------------------------- mouse interactions
@@ -268,6 +347,7 @@ function startNodeDrag(e, n) {
   if (e.button !== 0) return;
   e.preventDefault(); e.stopPropagation();
   select(n.id);
+  if (n.pinned) return;
   drag = { kind: 'node', n, mx: e.clientX, my: e.clientY, x: n.x, y: n.y };
 }
 function startWire(e, n, slot, type) {
@@ -309,7 +389,8 @@ addEventListener('mousemove', (e) => {
   } else if (drag.kind === 'node') {
     drag.n.x = drag.x + (e.clientX - drag.mx) / S.view.z;
     drag.n.y = drag.y + (e.clientY - drag.my) / S.view.z;
-    placeNode(drag.n); drawWires();
+    if (PREFS.snap) { drag.n.x = Math.round(drag.n.x / 20) * 20; drag.n.y = Math.round(drag.n.y / 20) * 20; }
+    placeNode(drag.n); drawWires(); placeSelTools();
   } else if (drag.kind === 'wire') {
     drag.path.setAttribute('d', bezier(drag.start, toWorld(e.clientX, e.clientY)));
   }
@@ -318,7 +399,7 @@ addEventListener('mouseup', (e) => {
   if (!drag) return;
   const d = drag; drag = null;
   canvas.classList.remove('panning');
-  if (d.kind === 'node') save();
+  if (d.kind === 'node' && (d.n.x !== d.x || d.n.y !== d.y)) save();
   if (d.kind === 'pan') save();
   if (d.kind !== 'wire') return;
   d.path.remove();
@@ -347,11 +428,28 @@ canvas.addEventListener('contextmenu', (e) => {
 });
 addEventListener('keydown', (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); return; }
-  if (e.key === 'Escape') closePopups();
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), sel = S.sel && S.nodes.get(S.sel);
+  if (mod && e.shiftKey && e.key === 'Enter') { e.preventDefault(); if (sel) run({ only: [sel.id] }); return; }
+  if (mod && e.key === 'Enter') { e.preventDefault(); run(); return; }
+  if (mod && e.key === '.') { e.preventDefault(); cancelRun(); return; }
+  if (mod && k === 's') { e.preventDefault(); WF.saveActive(e.shiftKey); return; }
+  if (mod && k === 'o') { e.preventDefault(); $('#file').click(); return; }
+  if (e.altKey && k === 'n') { e.preventDefault(); WF.newTab(); return; }
+  if (e.key === 'Escape') { closePopups(); return; }
   if (typing) return;
-  if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) removeNode(S.sel);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && S.sel) { e.preventDefault(); duplicateNode(S.nodes.get(S.sel)); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel) removeNode(S.sel);
+  else if (mod && k === 'd' && sel) { e.preventDefault(); duplicateNode(sel); }
+  else if (mod && k === 'b' && sel) { e.preventDefault(); toggleBypass(sel); }
+  else if (e.altKey && k === 'c' && sel) { e.preventDefault(); toggleCollapse(sel); }
+  else if (mod || e.altKey) return;
+  else if (k === 'p') Props.toggle();
+  else if (k === 'm') setPref('minimap', !PREFS.minimap);
+  else if (k === 'l') setPref('links', !PREFS.links);
+  else if (k === '.') fitView();
+  else if (k === '=' || k === '+') zoomBy(1.2);
+  else if (k === '-') zoomBy(1 / 1.2);
+  else if (k === '0') zoomTo(1);
+  else if (k === 'n') Side.toggle('nodes');
 });
 
 // ---------------------------------------------------------------- popups
@@ -361,8 +459,8 @@ function closePopups() { search.hidden = true; ctx.hidden = true; searchCtx = nu
 function openSearch(cx, cy, pending = null) {
   closePopups();
   searchCtx = { pos: toWorld(cx, cy), pending, idx: 0 };
-  search.style.left = Math.min(cx, innerWidth - 330) + 'px';
-  search.style.top = Math.min(cy, innerHeight - 400) + 'px';
+  search.style.left = Math.max(8, Math.min(cx, innerWidth - 450)) + 'px';
+  search.style.top = Math.max(8, Math.min(cy, innerHeight - 520)) + 'px';
   search.hidden = false;
   const inp = $('input', search);
   inp.value = '';
@@ -383,9 +481,18 @@ function renderSearch() {
   let cat = null;
   items.forEach((d, i) => {
     if (d.category !== cat) { cat = d.category; box.append(h('div', { class: 'cat' }, cat)); }
+    const q = $('input', search).value.trim();
     box.append(h('div', { class: 'item' + (i === searchCtx.idx ? ' act' : ''), onmousedown: (e) => { e.preventDefault(); pickSearch(d); } },
-      h('span', { style: `color:${CAT_COLORS[d.category]}` }, '●'), h('span', {}, d.title), h('small', {}, d.desc)));
+      h('span', { class: 'cd', style: `background:${CAT_COLORS[d.category]}` }), h('span', { class: 't' }, mark(d.title, q)),
+      h('span', { class: 'd' }, mark(d.desc || '', q))));
   });
+  box.querySelector('.item.act')?.scrollIntoView({ block: 'nearest' });
+}
+function mark(text, q) { // highlight the search term (built as nodes, never as HTML)
+  if (!q) return text;
+  const i = text.toLowerCase().indexOf(q.toLowerCase());
+  if (i < 0) return text;
+  return [text.slice(0, i), h('mark', {}, text.slice(i, i + q.length)), text.slice(i + q.length)];
 }
 function pickSearch(d) {
   const { pos, pending } = searchCtx;
@@ -406,20 +513,39 @@ $('input', search).addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closePopups();
 });
 function nodeMenu(e, n) {
-  e.preventDefault(); closePopups();
+  e.preventDefault(); closePopups(); select(n.id);
+  const mi = (label, key, fn) => h('div', { class: 'mi', onclick: () => { closePopups(); fn(); } }, label, key ? h('span', { class: 'k' }, key) : null);
   ctx.replaceChildren(
-    h('div', { onclick: () => { closePopups(); duplicateNode(n); } }, 'Duplicate (keeps inputs)  Ctrl+D'),
-    h('div', { onclick: () => { closePopups(); clearResult(n); } }, 'Clear result'),
-    h('div', { onclick: () => { closePopups(); removeNode(n.id); } }, 'Delete'));
-  ctx.style.left = e.clientX + 'px'; ctx.style.top = e.clientY + 'px'; ctx.hidden = false;
+    n.def.output_node ? mi('Run this node', 'Ctrl+Shift+Enter', () => run({ only: [n.id] })) : '',
+    mi('Rename…', '', () => Props.open('node', true)),
+    mi(n.bypass ? 'Turn bypass off' : 'Bypass', 'Ctrl+B', () => toggleBypass(n)),
+    mi(n.collapsed ? 'Expand' : 'Collapse', 'Alt+C', () => toggleCollapse(n)),
+    mi(n.pinned ? 'Unpin' : 'Pin in place', '', () => togglePin(n)),
+    h('div', { class: 'msep' }),
+    mi('Duplicate (keeps inputs)', 'Ctrl+D', () => duplicateNode(n)),
+    mi('Clear result', '', () => clearResult(n)),
+    mi('Info', '', () => Props.open('info', true)),
+    h('div', { class: 'msep' }),
+    mi('Delete', 'Del', () => removeNode(n.id)));
+  ctx.style.left = Math.min(e.clientX, innerWidth - 240) + 'px'; ctx.style.top = Math.min(e.clientY, innerHeight - 340) + 'px'; ctx.hidden = false;
 }
-addEventListener('mousedown', (e) => { if (!search.contains(e.target) && !ctx.contains(e.target)) { search.hidden = true; ctx.hidden = true; } });
+addEventListener('mousedown', (e) => {
+  if (!search.contains(e.target) && !ctx.contains(e.target)) { search.hidden = true; ctx.hidden = true; }
+  for (const id of ['#runmenu', '#queuepop']) {
+    const el = $(id);
+    if (!el.hidden && !el.contains(e.target) && !e.target.closest('#runbar')) el.hidden = true;
+  }
+});
 
 // ---------------------------------------------------------------- persistence
 function serialize() {
   return {
     version: 1, view: S.view,
-    nodes: [...S.nodes.values()].map((n) => ({ id: n.id, type: n.type, x: Math.round(n.x), y: Math.round(n.y), widgets: n.widgets })),
+    nodes: [...S.nodes.values()].map((n) => {
+      const o = { id: n.id, type: n.type, x: Math.round(n.x), y: Math.round(n.y), widgets: n.widgets };
+      for (const k of ['title', 'color', 'bypass', 'collapsed', 'pinned']) if (n[k]) o[k] = n[k];
+      return o;
+    }),
     links: S.links,
   };
 }
@@ -427,15 +553,17 @@ function load(g) {
   for (const n of [...S.nodes.values()]) n.el.remove();
   S.nodes.clear(); S.links = []; S.sel = null; S.nextId = 1;
   if (g.view) S.view = g.view;
-  for (const n of g.nodes || []) addNode(n.type, n.x, n.y, n.widgets, String(n.id));
-  S.links = (g.links || []).filter((l) => S.nodes.has(l.from[0]) && S.nodes.has(l.to[0]));
+  for (const n of g.nodes || []) addNode(n.type, +n.x || 0, +n.y || 0, n.widgets || {}, String(n.id), n);
+  S.links = (g.links || []).filter((l) => Array.isArray(l.from) && Array.isArray(l.to) && S.nodes.has(String(l.from[0])) && S.nodes.has(String(l.to[0])))
+    .map((l) => ({ from: [String(l.from[0]), +l.from[1] || 0], to: [String(l.to[0]), String(l.to[1])] }));
   for (const n of S.nodes.values()) refreshRefs(n);
+  Props.show(null); placeSelTools();
   applyView();
   requestAnimationFrame(drawWires);
   save();
 }
 let saveT = 0;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => localStorage.setItem('waits.graph', JSON.stringify(serialize())), 150); }
+function save() { clearTimeout(saveT); saveT = setTimeout(() => WF.store(), 150); updateCount(); }
 
 let autoT = 0;
 function changed(fromWidget) {
@@ -446,23 +574,58 @@ function changed(fromWidget) {
 // ---------------------------------------------------------------- run
 function setStatus(t, cls = '') { const s = $('#status'); s.textContent = t; s.className = cls; }
 function graphPayload() {
+  // A bypassed node is left out; whatever was wired into it (same type) flows straight through.
+  const linkInto = (id, name) => S.links.find((l) => l.to[0] === id && l.to[1] === name);
+  const resolve = (from, seen = new Set()) => {
+    const src = S.nodes.get(from[0]);
+    if (!src || !src.bypass) return from;
+    if (seen.has(src.id)) return null;
+    seen.add(src.id);
+    const type = src.def.outputs[from[1]]?.type;
+    for (const p of src.def.inputs) {
+      const l = p.type.replace('?', '') === type && linkInto(src.id, p.name);
+      if (l) return resolve(l.from, seen);
+    }
+    return null;
+  };
   const nodes = {};
-  for (const n of S.nodes.values()) nodes[n.id] = { type: n.type, widgets: n.widgets, inputs: {} };
-  for (const l of S.links) nodes[l.to[0]].inputs[l.to[1]] = l.from;
+  for (const n of S.nodes.values()) if (!n.bypass) nodes[n.id] = { type: n.type, widgets: n.widgets, inputs: {} };
+  for (const l of S.links) {
+    if (!nodes[l.to[0]]) continue;
+    const from = resolve(l.from);
+    if (from) nodes[l.to[0]].inputs[l.to[1]] = from;
+  }
   return { nodes };
 }
-async function run(opts = {}) {
-  if (S.running) { S.rerun = opts; return; }
-  S.running = true;
-  const t0 = performance.now();
+// Runs go through a queue: pressing Run while one is going adds a job instead of interrupting it.
+const Q = { jobs: [], cur: null, seq: 0 };
+function run(opts = {}) {
+  if (!S.nodes.size) { setStatus('Nothing to run: add a node first', 'err'); return; }
+  if (opts.live) { // keep at most one pending Live run, with the latest graph
+    const pend = Q.jobs.find((j) => j.status === 'wait' && j.opts.live);
+    if (pend) { pend.graph = graphPayload(); return; }
+  }
+  const names = opts.only ? opts.only.map((id) => { const n = S.nodes.get(id); return n ? (n.title || n.def.title) : id; }) : null;
+  Q.jobs.unshift({ id: ++Q.seq, opts, graph: graphPayload(), status: 'wait', label: (names ? names.join(', ') : 'Whole workflow') + (opts.live ? ' (Live)' : ''),
+    flow: WF.active()?.name || 'Workflow', tab: WF.activeId, errors: 0, results: 0 });
+  Q.jobs = Q.jobs.slice(0, 60);
+  renderQueue();
+  if (!S.running) nextJob();
+}
+async function nextJob() {
+  const job = [...Q.jobs].reverse().find((j) => j.status === 'wait');
+  if (!job) return;
+  S.running = true; Q.cur = job; job.status = 'run'; job.started = Date.now();
+  renderQueue();
   setStatus('Running…', 'busy');
-  for (const n of S.nodes.values()) {
-    if (opts.only && !opts.only.includes(n.id)) continue;
+  log('i', `Run #${job.id} started: ${job.label}`);
+  if (job.tab === WF.activeId) for (const n of S.nodes.values()) {
+    if (job.opts.only && !job.opts.only.includes(n.id)) continue;
     n.el.classList.remove('error', 'running'); $('.st', n.el).textContent = '';
   }
-  let errors = 0;
+  let errors = 0, cancelled = false;
   try {
-    const body = { graph: graphPayload(), only: opts.only || null, skip_heavy: !!opts.live };
+    const body = { graph: job.graph, only: job.opts.only || null, skip_heavy: !!job.opts.live };
     const res = await fetch('/api/run', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!res.ok) throw new Error(await res.text());
     const reader = res.body.getReader(), dec = new TextDecoder();
@@ -476,32 +639,77 @@ async function run(opts = {}) {
         const line = buf.slice(0, i); buf = buf.slice(i + 1);
         if (!line.trim()) continue;
         const ev = JSON.parse(line);
-        const n = S.nodes.get(ev.node);
-        if (ev.event === 'start' && n) { n.el.classList.add('running'); $('.st', n.el).textContent = 'running…'; setStatus(`Running ${ev.title}…`, 'busy'); }
-        if (ev.event === 'progress' && n) { $('.st', n.el).textContent = `${ev.done}/${ev.total} ${ev.note || ''}`; setStatus(`${DEFS[n.type].title}: ${ev.done}/${ev.total} ${ev.note || ''}`, 'busy'); }
-        if (ev.event === 'result' && n) { n.el.classList.remove('running'); $('.st', n.el).textContent = ''; renderResult(n, ev.ui, ev.cached); }
+        const n = job.tab === WF.activeId ? S.nodes.get(ev.node) : null;
+        const title = n ? (n.title || n.def.title) : (ev.title || (ev.node ? `node ${ev.node}` : ''));
+        if (ev.event === 'start') { if (n) { n.el.classList.add('running'); $('.st', n.el).textContent = 'running…'; } setStatus(`Running ${title}…`, 'busy'); log('i', `${title}: started`); }
+        if (ev.event === 'progress') { if (n) $('.st', n.el).textContent = `${ev.done}/${ev.total} ${ev.note || ''}`; setStatus(`${title}: ${ev.done}/${ev.total} ${ev.note || ''}`, 'busy'); }
+        if (ev.event === 'result') { job.results++; if (n) { n.el.classList.remove('running'); $('.st', n.el).textContent = ''; renderResult(n, ev.ui, ev.cached); } if (!ev.cached) log('o', `${title}: done`); }
         if (ev.event === 'error') {
           errors++;
           if (n) { n.el.classList.remove('running'); n.el.classList.add('error'); $('.nres', n.el).replaceChildren(h('div', { class: 'err' }, ev.message)); }
-          else setStatus(ev.message, 'err');
+          else if (!ev.node) setStatus(ev.message, 'err');
+          log('e', `${title}: ${ev.message}`);
         }
-        if (ev.event === 'fatal') { errors++; setStatus(ev.message, 'err'); }
+        if (ev.event === 'cancelled') cancelled = true;
+        if (ev.event === 'fatal') { errors++; setStatus(ev.message, 'err'); log('e', ev.message); }
       }
     }
-    for (const n of S.nodes.values()) if (n.el.classList.contains('running')) { n.el.classList.remove('running'); $('.st', n.el).textContent = ''; }
-    if (!errors) setStatus(`Done in ${((performance.now() - t0) / 1000).toFixed(1)}s`);
-    else setStatus(`${errors} error${errors > 1 ? 's' : ''} — see red nodes`, 'err');
   } catch (err) {
-    setStatus(String(err.message || err), 'err');
+    errors++; setStatus(String(err.message || err), 'err'); log('e', String(err.message || err));
   } finally {
-    S.running = false;
-    if (S.rerun) { const o = S.rerun; S.rerun = false; run(o); }
+    if (job.tab === WF.activeId) for (const n of S.nodes.values()) if (n.el.classList.contains('running')) { n.el.classList.remove('running'); $('.st', n.el).textContent = ''; }
+    job.errors = errors; job.ms = Date.now() - job.started;
+    job.status = cancelled ? 'cancel' : errors ? 'err' : 'ok';
+    if (cancelled) setStatus('Stopped');
+    else if (!errors) setStatus(`Done in ${(job.ms / 1000).toFixed(1)}s`);
+    else setStatus(`${errors} error${errors > 1 ? 's' : ''}: see the red nodes or the Console`, 'err');
+    log(cancelled ? 'w' : errors ? 'e' : 'o', `Run #${job.id} ${cancelled ? 'stopped' : errors ? `finished with ${errors} error(s)` : 'finished'} in ${(job.ms / 1000).toFixed(1)}s`);
+    S.running = false; Q.cur = null;
+    renderQueue();
     Panel.refreshDiff();
+    nextJob();
   }
+}
+async function cancelRun() {
+  for (const j of Q.jobs) if (j.status === 'wait') j.status = 'cancel';
+  if (Q.cur) { setStatus('Stopping at the next checkpoint…', 'busy'); try { await fetch('/api/cancel', { method: 'POST' }); } catch { /* ignore */ } }
+  renderQueue();
+}
+const ago = (t) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : new Date(t).toLocaleTimeString(); };
+function jobRow(j) {
+  const state = { wait: 'queued', run: 'running…', ok: `done in ${((j.ms || 0) / 1000).toFixed(1)}s`, err: `${j.errors} error(s) after ${((j.ms || 0) / 1000).toFixed(1)}s`, cancel: 'stopped' }[j.status];
+  return h('div', { class: 'job ' + j.status },
+    h('span', { class: 'jd' }), h('span', { class: 'jt', title: j.label }, `#${j.id} ${j.label}`),
+    h('span', { class: 'js' }, `${j.flow} · ${state}` + (j.started ? ` · ${ago(j.started)}` : '')),
+    j.status === 'wait' ? h('button', { class: 'link jx', title: 'Remove from the queue', 'aria-label': 'Remove from the queue', onclick: () => { j.status = 'cancel'; renderQueue(); } }, icon('x')) : null);
+}
+function renderQueue() {
+  const active = Q.jobs.filter((j) => j.status === 'wait' || j.status === 'run').length;
+  const qb = $('#btn-queue');
+  qb.textContent = `${active} active`; qb.classList.toggle('busy', active > 0);
+  $('#btn-cancel').disabled = !active;
+  Side.badge('queue', active);
+  const empty = () => h('div', { class: 'empty' }, 'No runs yet. Press Run or Ctrl+Enter.');
+  $('#qp-list').replaceChildren(...(Q.jobs.length ? Q.jobs.map(jobRow) : [empty()]));
+  $('#q-list').replaceChildren(...(Q.jobs.length ? Q.jobs.map(jobRow) : [empty()]));
+}
+const LOG = [];
+let unseenErrors = 0;
+function log(kind, text) {
+  LOG.push({ kind, text, t: new Date() }); if (LOG.length > 500) LOG.shift();
+  if (kind === 'e' && Side.current !== 'console') { unseenErrors++; Side.badge('console', unseenErrors); }
+  if (Side.current === 'console') renderConsole();
+}
+function renderConsole() {
+  const only = $('#con-err').checked;
+  const rows = LOG.filter((l) => !only || l.kind === 'e');
+  $('#con').replaceChildren(...(rows.length ? rows.map((l) => h('div', { class: l.kind }, h('span', { class: 'tm' }, l.t.toLocaleTimeString()), l.text))
+    : [h('div', { class: 'empty' }, 'Nothing logged yet.')]));
+  const box = $('#side .sp[data-p="console"]'); box.scrollTop = box.scrollHeight;
 }
 
 // ---------------------------------------------------------------- results
-function clearResult(n) { $('.nres', n.el).replaceChildren(); }
+function clearResult(n) { n.last = null; $('.nres', n.el).replaceChildren(); }
 function heat(v, max) { // 0..1 -> warm overlay
   const a = Math.max(0, Math.min(1, v / (max || 1)));
   return `rgba(255, 90, 90, ${(a * 0.75).toFixed(3)})`;
@@ -516,6 +724,7 @@ function editChips(edits) {
 }
 
 function renderResult(n, ui, cached) {
+  n.last = ui;
   const box = $('.nres', n.el);
   const kids = [];
   if (cached) kids.push(h('span', { class: 'cached' }, 'cached'));
@@ -1026,7 +1235,7 @@ const Panel = {
   },
   async refreshDiff() {
     const n = this.diffNode && S.nodes.get(this.diffNode);
-    if (!n || $('#panel').classList.contains('closed')) return;
+    if (!n || Side.current !== 'weights') return;
     try {
       const r = await fetch('/api/diffmap', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ graph: graphPayload(), node: n.id }) });
       if (!r.ok) return;
@@ -1062,35 +1271,6 @@ $('#pd-pattern').addEventListener('click', () => {
   setWidget(n, 'pattern', '^' + esc(Panel.selParam) + '$');
   if ('layers' in n.widgets) setWidget(n, 'layers', 'all');
 });
-
-// ---------------------------------------------------------------- toolbar
-$('#btn-run').addEventListener('click', () => run());
-$('#btn-add').addEventListener('click', () => { const r = canvas.getBoundingClientRect(); openSearch(r.left + r.width / 2 - 160, r.top + 80); });
-$('#examples').addEventListener('change', (e) => {
-  const k = e.target.value; e.target.value = '';
-  if (k && (!S.nodes.size || confirm('Replace the current graph with this example?'))) load(EXAMPLES[k]());
-});
-$('#btn-clear').addEventListener('click', () => { if (confirm('Delete every node?')) load({ nodes: [], links: [] }); });
-$('#btn-export').addEventListener('click', () => {
-  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' })), download: 'waits-graph.json' });
-  a.click();
-});
-$('#btn-import').addEventListener('click', () => $('#file').click());
-$('#file').addEventListener('change', async (e) => { const f = e.target.files[0]; if (f) load(JSON.parse(await f.text())); e.target.value = ''; });
-$('#btn-weights').addEventListener('click', () => {
-  const p = $('#panel'); p.classList.toggle('closed');
-  $('#btn-weights').classList.toggle('on', !p.classList.contains('closed'));
-  $('#btn-weights').textContent = p.classList.contains('closed') ? 'Weights ◂' : 'Weights ▸';
-  requestAnimationFrame(drawWires);
-});
-$('#auto').addEventListener('change', () => localStorage.setItem('waits.auto', $('#auto').checked ? '1' : ''));
-
-$('#brand').addEventListener('click', async () => {
-  $('#about').hidden = false;
-  try { const v = await (await fetch('/api/version')).json(); $('#about-ver').textContent = `v${v.version} · ${v.mode} · data in ${v.data_dir}`; } catch { /* ignore */ }
-});
-$('#about-close').addEventListener('click', () => ($('#about').hidden = true));
-$('#about').addEventListener('mousedown', (e) => { if (e.target.id === 'about') $('#about').hidden = true; });
 
 // ---------------------------------------------------------------- starter graph
 function starter() {
@@ -1204,14 +1384,519 @@ const EXAMPLES = {
   }),
 };
 
+// ---------------------------------------------------------------- workspace: side panels
+const PANELS = [
+  ['nodes', 'Nodes', 'nodes', 'Node library'], ['models', 'Models', 'models', 'Models'], ['workflows', 'Workflows', 'flows', 'Workflows'],
+  ['templates', 'Templates', 'templates', 'Templates'], ['weights', 'Weights', 'weights', 'Weights'], ['queue', 'Queue', 'queue', 'Job queue'],
+];
+const PANELS_BOTTOM = [['console', 'Console', 'console', 'Console'], ['shortcuts', 'Keys', 'keys', 'Keyboard shortcuts'], ['settings', 'Settings', 'settings', 'Settings']];
+const Side = {
+  current: null,
+  init() {
+    const mk = ([id, label, ic, title]) => h('button', { class: 'rbtn', 'data-p': id, title, 'aria-label': title, onclick: () => this.toggle(id) }, icon(ic), h('span', {}, label));
+    $('#rail .rtop').replaceChildren(...PANELS.map(mk));
+    $('#rail .rbot').replaceChildren(...PANELS_BOTTOM.map(mk),
+      h('button', { class: 'rbtn', title: 'About Waits', 'aria-label': 'About Waits', onclick: openAbout }, icon('help'), h('span', {}, 'About')));
+    $('#side-close').append(icon('x'));
+    $('#side-close').addEventListener('click', () => this.toggle(this.current));
+  },
+  toggle(id) { this.show(this.current === id ? null : id); },
+  show(id) {
+    this.current = id;
+    document.body.classList.toggle('side-open', !!id);
+    $('#side').hidden = !id;
+    document.querySelectorAll('.rbtn[data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === id));
+    document.querySelectorAll('#side .sp').forEach((p) => p.classList.toggle('on', p.dataset.p === id));
+    if (id) $('#side-title').textContent = [...PANELS, ...PANELS_BOTTOM].find((p) => p[0] === id)[3];
+    if (id === 'nodes') { renderLibrary(); setTimeout(() => $('#lib-q').focus(), 0); }
+    if (id === 'models') renderModels();
+    if (id === 'workflows') WF.renderList();
+    if (id === 'templates') renderTemplates();
+    if (id === 'weights') { Panel.drawMap(); Panel.refreshDiff(); }
+    if (id === 'queue') renderQueue();
+    if (id === 'console') { unseenErrors = 0; this.badge('console', 0); renderConsole(); }
+    if (id === 'shortcuts') renderKeys();
+    if (id === 'settings') renderPrefs();
+    requestAnimationFrame(() => { drawWires(); placeSelTools(); });
+  },
+  badge(id, n) {
+    const b = $(`.rbtn[data-p="${id}"]`);
+    if (!b) return;
+    b.querySelector('.badge')?.remove();
+    if (n) b.append(h('span', { class: 'badge' }, n > 99 ? '99+' : n));
+  },
+};
+
+// ---------------------------------------------------------------- workspace: node panel (right)
+const Props = {
+  node: null, tab: 'params', visible: false,
+  init() {
+    $('#pr-close').append(icon('x'));
+    $('#btn-props').append(icon('panel'));
+    $('#pr-close').addEventListener('click', () => this.toggle(false));
+    $('#btn-props').addEventListener('click', () => this.toggle());
+    document.querySelectorAll('.ptabs button').forEach((b) => b.addEventListener('click', () => { this.tab = b.dataset.t; this.render(); }));
+    $('#pr-title').addEventListener('input', () => {
+      if (!this.node) return;
+      this.node.title = $('#pr-title').value.trim() === this.node.def.title ? '' : $('#pr-title').value.trim();
+      styleNode(this.node); save();
+    });
+    this.visible = localStorage.getItem('waits.props') === '1';
+    this.apply();
+  },
+  apply() {
+    $('#props').hidden = !this.visible;
+    document.body.classList.toggle('props-open', this.visible);
+    $('#btn-props').classList.toggle('on', this.visible);
+    requestAnimationFrame(() => { drawWires(); placeSelTools(); });
+  },
+  toggle(v) { this.visible = v ?? !this.visible; localStorage.setItem('waits.props', this.visible ? '1' : ''); this.apply(); this.render(); },
+  open(tab, focusTitle = false) { this.tab = tab; if (!this.visible) this.toggle(true); this.render(); if (focusTitle) setTimeout(() => $('#pr-title').select(), 0); },
+  show(n) { this.node = n; this.render(); },
+  render() {
+    if (!this.visible) return;
+    document.querySelectorAll('.ptabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === this.tab));
+    const n = this.node, body = $('#pr-body'), t = $('#pr-title');
+    if (!n) {
+      t.value = 'No node selected'; t.disabled = true;
+      body.replaceChildren(h('div', { class: 'empty' }, 'Click a node to see and edit its settings here, read what it does, or rename and colour it.'));
+      return;
+    }
+    t.disabled = false; t.value = n.title || n.def.title;
+    const kids = [];
+    if (this.tab === 'params') {
+      if (n.def.desc) kids.push(h('div', { class: 'desc' }, n.def.desc));
+      if (!n.def.widgets.length) kids.push(h('div', { class: 'empty' }, 'This node has no settings.'));
+      for (const w of n.def.widgets) kids.push(renderWidget(n, w, 'panel'));
+      if (n.def.output_node) kids.push(h('button', { class: 'primary', onclick: () => run({ only: [n.id] }) }, ACTION_LABEL[n.type] || '▶ Run this node'));
+    } else if (this.tab === 'info') {
+      const tchip = (p, out) => h('span', { class: 'tchip' + (out ? ' out' : ''), style: `--tc:${css('--t-' + p.type.replace('?', ''))}` }, p.type.replace('?', ''));
+      kids.push(h('div', { class: 'desc' }, n.def.desc || 'No description.'),
+        h('h4', {}, 'Category'), h('div', {}, n.def.category),
+        h('h4', {}, 'Inputs'), ...(n.def.inputs.length ? n.def.inputs.map((p) => h('div', { class: 'ioline' }, tchip(p), p.name, p.optional ? h('span', { class: 'muted' }, '(optional)') : '')) : [h('div', { class: 'muted' }, 'none')]),
+        h('h4', {}, 'Outputs'), ...(n.def.outputs.length ? n.def.outputs.map((p) => h('div', { class: 'ioline' }, tchip(p, true), p.name)) : [h('div', { class: 'muted' }, 'none: shows a result on the node')]),
+        h('h4', {}, 'Runs'), h('div', { class: 'muted' }, n.def.manual ? 'Only when you click its button.' : n.def.heavy ? 'With Run; Live mode skips it because it is slow.' : 'With Run, and with Live mode on every change.'),
+        h('h4', {}, 'Settings'), ...n.def.widgets.map((w) => h('div', { class: 'ioline' }, h('b', {}, w.name), h('span', { class: 'muted' }, w.hint || w.kind))),
+        h('h4', {}, 'Node id'), h('div', { class: 'muted' }, `#${n.id} · type ${n.type}`));
+    } else {
+      const sw = h('div', { class: 'swatches' }, NODE_COLORS.map((c) => h('b', {
+        class: (n.color || '') === c ? 'on' : '', title: c || 'Category colour', style: `background:${c || CAT_COLORS[n.def.category] || '#888'}`,
+        onclick: () => { n.color = c; styleNode(n); save(); this.render(); },
+      })));
+      const tog = (label, key, fn, desc) => h('div', { class: 'pref' }, h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: !!n[key], onchange: fn }), label), h('div', { class: 'd' }, desc));
+      kids.push(h('h4', {}, 'Colour'), sw,
+        tog('Bypass', 'bypass', () => toggleBypass(n), 'Leave this node out of runs; whatever is wired into it passes straight through (Ctrl+B).'),
+        tog('Collapsed', 'collapsed', () => toggleCollapse(n), 'Show only the title bar (Alt+C).'),
+        tog('Pinned', 'pinned', () => togglePin(n), 'Stop the node from being dragged.'),
+        h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { onclick: () => duplicateNode(n) }, 'Duplicate'), h('button', { onclick: () => clearResult(n) }, 'Clear result'),
+          h('button', { class: 'danger', onclick: () => removeNode(n.id) }, 'Delete')));
+    }
+    body.replaceChildren(...kids);
+  },
+};
+
+// ---------------------------------------------------------------- workspace: workflow tabs (each tab is its own graph)
+const WF = {
+  tabs: [], activeId: null, seq: 1,
+  active() { return this.tabs.find((t) => t.id === this.activeId); },
+  sig: (g) => JSON.stringify({ n: g.nodes, l: g.links }),
+  init() {
+    let st = null;
+    try { st = JSON.parse(localStorage.getItem('waits.tabs')); } catch { /* ignore */ }
+    if (st && Array.isArray(st.tabs) && st.tabs.length) {
+      this.tabs = st.tabs.filter((t) => t && t.graph); this.seq = Math.max(1, ...this.tabs.map((t) => +t.id || 0)) + 1;
+      this.activeId = this.tabs.some((t) => t.id === st.active) ? st.active : this.tabs[0].id;
+    } else {
+      let g = null;
+      try { g = JSON.parse(localStorage.getItem('waits.graph')); } catch { /* ignore */ }
+      const graph = g && g.nodes && g.nodes.length ? g : starter();
+      this.tabs = [{ id: String(this.seq++), name: 'Unsaved workflow', graph, saved: null }];
+      this.activeId = this.tabs[0].id;
+    }
+    $('#tab-new').append(icon('plus'));
+    $('#tab-new').addEventListener('click', () => this.newTab());
+    load(this.active().graph);
+    this.renderTabs();
+  },
+  store() {
+    const t = this.active();
+    if (t) { t.graph = serialize(); t.dirty = t.saved == null ? S.nodes.size > 0 : this.sig(t.graph) !== t.saved; }
+    try { localStorage.setItem('waits.tabs', JSON.stringify({ tabs: this.tabs.map(({ mem, ...r }) => r), active: this.activeId })); } catch { /* storage full */ }
+    this.renderTabs();
+  },
+  switchTo(id) {
+    if (id === this.activeId) return;
+    const cur = this.active();
+    if (cur) { cur.graph = serialize(); cur.mem = Object.fromEntries([...S.nodes.values()].filter((n) => n.last).map((n) => [n.id, n.last])); }
+    this.activeId = id;
+    const t = this.active();
+    load(t.graph);
+    for (const [nid, ui] of Object.entries(t.mem || {})) { const n = S.nodes.get(nid); if (n) renderResult(n, ui, true); }
+    requestAnimationFrame(drawWires);
+    this.store();
+  },
+  newTab(graph = null, name = 'Unsaved workflow') {
+    const t = { id: String(this.seq++), name, graph: graph || { view: { x: 60, y: 80, z: 0.9 }, nodes: [{ id: '1', type: 'LoadModel', x: 0, y: 0 }], links: [] }, saved: null };
+    this.tabs.push(t);
+    this.switchTo(t.id);
+    return t;
+  },
+  close(id) {
+    const t = this.tabs.find((x) => x.id === id);
+    if (!t) return;
+    if (t.dirty && !confirm(`Close "${t.name}"? Its changes aren't saved in Workflows.`)) return;
+    const i = this.tabs.indexOf(t);
+    this.tabs.splice(i, 1);
+    if (!this.tabs.length) { this.activeId = null; this.newTab(); return; }
+    if (this.activeId === id) { this.activeId = null; this.switchTo(this.tabs[Math.max(0, i - 1)].id); } else this.store();
+  },
+  rename(t) {
+    const v = prompt('Workflow name', t.name);
+    if (v && v.trim()) { t.name = v.trim().slice(0, 80); this.store(); }
+  },
+  renderTabs() {
+    const box = $('#tabs');
+    box.replaceChildren(...this.tabs.map((t) => {
+      const el = h('div', { class: 'tab' + (t.id === this.activeId ? ' act' : ''), role: 'tab', title: t.name + ' (double-click to rename)', onclick: () => this.switchTo(t.id), ondblclick: () => this.rename(t) },
+        h('span', { class: 'nm' }, t.name), t.dirty ? h('span', { class: 'dirty', title: 'Not saved in Workflows' }) : null,
+        h('button', { class: 'tx', title: 'Close', 'aria-label': 'Close ' + t.name, onclick: (e) => { e.stopPropagation(); this.close(t.id); } }, icon('x')));
+      el.addEventListener('auxclick', (e) => { if (e.button === 1) this.close(t.id); });
+      return el;
+    }));
+  },
+  library() { try { return JSON.parse(localStorage.getItem('waits.saved')) || {}; } catch { return {}; } },
+  saveActive(asNew = false) {
+    const t = this.active(), lib = this.library();
+    let name = t.name;
+    if (asNew || t.saved == null || name === 'Unsaved workflow') {
+      name = prompt('Save workflow as', name === 'Unsaved workflow' ? '' : name);
+      if (!name || !name.trim()) return;
+      name = name.trim().slice(0, 80);
+      if (lib[name] && name !== t.name && !confirm(`Replace the saved workflow "${name}"?`)) return;
+    }
+    t.name = name; t.graph = serialize();
+    lib[name] = { graph: t.graph, saved: Date.now() };
+    localStorage.setItem('waits.saved', JSON.stringify(lib));
+    t.saved = this.sig(t.graph);
+    this.store(); this.renderList();
+    setStatus(`Saved "${name}"`);
+  },
+  renderList() {
+    const lib = this.library(), names = Object.keys(lib).sort((a, b) => lib[b].saved - lib[a].saved);
+    $('#wf-list').replaceChildren(...(names.length ? names.map((nm) => h('div', { class: 'li', onclick: () => this.openSaved(nm) },
+      h('span', { class: 't' }, nm),
+      h('span', { class: 'acts' },
+        h('button', { title: 'Rename', onclick: (e) => { e.stopPropagation(); this.renameSaved(nm); } }, 'Rename'),
+        h('button', { class: 'danger', title: 'Delete', onclick: (e) => { e.stopPropagation(); this.deleteSaved(nm); } }, 'Delete')),
+      h('span', { class: 'd' }, `${(lib[nm].graph.nodes || []).length} nodes · saved ${ago(lib[nm].saved)}`))) : [h('div', { class: 'empty' }, 'Nothing saved yet. Ctrl+S saves the current tab here.')]));
+  },
+  openSaved(nm) {
+    const e = this.library()[nm];
+    if (!e) return;
+    const open = this.tabs.find((t) => t.name === nm && t.saved != null);
+    if (open) { this.switchTo(open.id); return; }
+    const t = this.newTab(structuredClone(e.graph), nm);
+    t.saved = this.sig(serialize()); this.store();
+  },
+  renameSaved(nm) {
+    const lib = this.library(), v = prompt('Rename workflow', nm);
+    if (!v || !v.trim() || v.trim() === nm) return;
+    lib[v.trim()] = lib[nm]; delete lib[nm];
+    localStorage.setItem('waits.saved', JSON.stringify(lib));
+    for (const t of this.tabs) if (t.name === nm) t.name = v.trim();
+    this.store(); this.renderList();
+  },
+  deleteSaved(nm) {
+    if (!confirm(`Delete the saved workflow "${nm}"? This can't be undone.`)) return;
+    const lib = this.library(); delete lib[nm];
+    localStorage.setItem('waits.saved', JSON.stringify(lib));
+    for (const t of this.tabs) if (t.name === nm) t.saved = null;
+    this.store(); this.renderList();
+  },
+};
+
+// ---------------------------------------------------------------- workspace: selection toolbar, zoom, minimap
+const seltools = $('#seltools');
+function placeSelTools() {
+  const n = S.sel && S.nodes.get(S.sel);
+  if (!n || !n.el.isConnected) { seltools.hidden = true; return; }
+  const w = n.el.offsetWidth;
+  seltools.hidden = false;
+  seltools.style.left = (S.view.x + (n.x + w / 2) * S.view.z) + 'px';
+  seltools.style.top = (S.view.y + n.y * S.view.z - 10) + 'px';
+  if (seltools.dataset.for !== n.id + (n.bypass ? 'b' : '') + (n.pinned ? 'p' : '')) {
+    seltools.dataset.for = n.id + (n.bypass ? 'b' : '') + (n.pinned ? 'p' : '');
+    const b = (ic, title, fn, cls = '') => h('button', { class: 'ibtn ' + cls, title, 'aria-label': title, onclick: fn }, icon(ic));
+    seltools.replaceChildren(
+      n.def.output_node ? b('play', 'Run this node (Ctrl+Shift+Enter)', () => run({ only: [n.id] }), 'run') : '',
+      b('bypass', n.bypass ? 'Turn bypass off (Ctrl+B)' : 'Bypass: pass inputs straight through (Ctrl+B)', () => toggleBypass(n), n.bypass ? 'on' : ''),
+      b('palette', 'Colour', (e) => colorMenu(e, n)),
+      b('collapse', 'Collapse (Alt+C)', () => toggleCollapse(n)),
+      b('pin', n.pinned ? 'Unpin' : 'Pin in place', () => togglePin(n), n.pinned ? 'on' : ''),
+      h('span', { class: 'sep' }),
+      b('info', 'Info and settings (P)', () => Props.open('info')),
+      b('copy', 'Duplicate (Ctrl+D)', () => duplicateNode(n)),
+      b('trash', 'Delete (Del)', () => removeNode(n.id)));
+  }
+}
+function colorMenu(e, n) {
+  closePopups();
+  ctx.replaceChildren(h('div', { class: 'swatches' }, NODE_COLORS.map((c) => h('b', {
+    class: (n.color || '') === c ? 'on' : '', title: c || 'Category colour', style: `background:${c || CAT_COLORS[n.def.category] || '#888'}`,
+    onclick: () => { n.color = c; styleNode(n); save(); closePopups(); Props.render(); },
+  }))));
+  const r = e.currentTarget.getBoundingClientRect();
+  ctx.style.left = r.left + 'px'; ctx.style.top = (r.bottom + 6) + 'px'; ctx.hidden = false;
+}
+function viewChanged() { placeSelTools(); drawMinimap(); }
+function zoomTo(z, cx = null, cy = null) {
+  const r = canvas.getBoundingClientRect();
+  const mx = cx ?? r.width / 2, my = cy ?? r.height / 2;
+  z = Math.min(2, Math.max(0.15, z));
+  S.view.x = mx - (mx - S.view.x) * (z / S.view.z);
+  S.view.y = my - (my - S.view.y) * (z / S.view.z);
+  S.view.z = z; applyView(); drawWires(); save();
+}
+function zoomBy(f) { zoomTo(S.view.z * f); }
+function graphBounds() {
+  if (!S.nodes.size) return null;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const n of S.nodes.values()) {
+    x0 = Math.min(x0, n.x); y0 = Math.min(y0, n.y);
+    x1 = Math.max(x1, n.x + n.el.offsetWidth); y1 = Math.max(y1, n.y + n.el.offsetHeight);
+  }
+  return { x0, y0, x1, y1 };
+}
+function fitView() {
+  const b = graphBounds(); if (!b) return;
+  const r = canvas.getBoundingClientRect(), pad = 60;
+  const z = Math.min(1.2, Math.max(0.15, Math.min((r.width - pad * 2) / (b.x1 - b.x0), (r.height - pad * 2) / (b.y1 - b.y0))));
+  S.view = { z, x: (r.width - (b.x1 - b.x0) * z) / 2 - b.x0 * z, y: (r.height - (b.y1 - b.y0) * z) / 2 - b.y0 * z };
+  applyView(); drawWires(); save();
+}
+const mm = $('#minimap');
+let mmT = 0, mmXf = null;
+function drawMinimap() {
+  if (!PREFS.minimap || mmT) return;
+  mmT = requestAnimationFrame(() => {
+    mmT = 0;
+    const c = mm.getContext('2d'), W = mm.width, H = mm.height, r = canvas.getBoundingClientRect();
+    c.clearRect(0, 0, W, H);
+    const b = graphBounds();
+    if (!b) return;
+    const vx0 = -S.view.x / S.view.z, vy0 = -S.view.y / S.view.z, vx1 = vx0 + r.width / S.view.z, vy1 = vy0 + r.height / S.view.z;
+    const X0 = Math.min(b.x0, vx0), Y0 = Math.min(b.y0, vy0), X1 = Math.max(b.x1, vx1), Y1 = Math.max(b.y1, vy1);
+    const s = Math.min((W - 12) / (X1 - X0), (H - 12) / (Y1 - Y0));
+    const ox = (W - (X1 - X0) * s) / 2 - X0 * s, oy = (H - (Y1 - Y0) * s) / 2 - Y0 * s;
+    mmXf = { s, ox, oy };
+    for (const n of S.nodes.values()) {
+      c.fillStyle = n.id === S.sel ? '#e6e6ea' : (n.color || CAT_COLORS[n.def.category] || '#888');
+      c.globalAlpha = n.bypass ? 0.35 : 0.8;
+      c.fillRect(ox + n.x * s, oy + n.y * s, Math.max(2, n.el.offsetWidth * s), Math.max(2, (n.collapsed ? 30 : n.el.offsetHeight) * s));
+    }
+    c.globalAlpha = 1; c.strokeStyle = '#3b82f6'; c.lineWidth = 1.5;
+    c.strokeRect(ox + vx0 * s, oy + vy0 * s, (vx1 - vx0) * s, (vy1 - vy0) * s);
+  });
+}
+function minimapJump(e) {
+  if (!mmXf) return;
+  const rr = mm.getBoundingClientRect(), r = canvas.getBoundingClientRect();
+  const wx = ((e.clientX - rr.left) * (mm.width / rr.width) - mmXf.ox) / mmXf.s, wy = ((e.clientY - rr.top) * (mm.height / rr.height) - mmXf.oy) / mmXf.s;
+  S.view.x = r.width / 2 - wx * S.view.z; S.view.y = r.height / 2 - wy * S.view.z;
+  applyView(); drawWires();
+}
+mm.addEventListener('mousedown', (e) => {
+  e.preventDefault(); minimapJump(e);
+  const mv = (ev) => minimapJump(ev), up = () => { removeEventListener('mousemove', mv); removeEventListener('mouseup', up); save(); };
+  addEventListener('mousemove', mv); addEventListener('mouseup', up);
+});
+function updateCount() { $('#st-count').textContent = `${S.nodes.size} nodes · ${S.links.length} links`; }
+function setPref(k, v) {
+  PREFS[k] = v; savePrefs();
+  document.body.classList.toggle('nomap', !PREFS.minimap);
+  document.body.classList.toggle('nolinks', !PREFS.links);
+  $('#z-map').classList.toggle('on', PREFS.minimap); $('#z-links').classList.toggle('on', PREFS.links);
+  if (k === 'descs') { const g = serialize(); const mem = Object.fromEntries([...S.nodes.values()].filter((n) => n.last).map((n) => [n.id, n.last])); load(g); for (const [id, ui] of Object.entries(mem)) { const n = S.nodes.get(id); if (n) renderResult(n, ui, true); } }
+  drawWires();
+  if (Side.current === 'settings') renderPrefs();
+}
+
+// ---------------------------------------------------------------- workspace: node library
+function renderLibrary() {
+  const q = $('#lib-q').value.trim().toLowerCase();
+  const cats = new Map();
+  for (const d of Object.values(DEFS)) {
+    if (q && !(d.title + ' ' + d.category + ' ' + d.desc + ' ' + d.type).toLowerCase().includes(q)) continue;
+    if (!cats.has(d.category)) cats.set(d.category, []);
+    cats.get(d.category).push(d);
+  }
+  const tchip = (p, out) => h('span', { class: 'tchip' + (out ? ' out' : ''), style: `--tc:${css('--t-' + p.type.replace('?', ''))}`, title: (out ? 'output: ' : 'input: ') + p.name }, (out ? '→ ' : '') + p.name);
+  $('#lib').replaceChildren(...(cats.size ? [...cats].map(([cat, defs]) => h('details', { class: 'cat', open: true },
+    h('summary', {}, h('span', { class: 'cdot', style: `background:${CAT_COLORS[cat] || '#888'}` }), cat, h('span', { class: 'muted' }, String(defs.length))),
+    ...defs.map((d) => {
+      const el = h('div', { class: 'libn', draggable: 'true', title: 'Drag onto the canvas or click to add',
+        onclick: () => { const r = canvas.getBoundingClientRect(); const [x, y] = toWorld(r.left + r.width / 2 - 150, r.top + r.height / 2 - 80); const n = addNode(d.type, x, y); select(n.id); changed(false); } },
+        h('div', { class: 't' }, mark(d.title, q)),
+        h('div', { class: 'd' }, mark(d.desc || '', q)),
+        h('div', { class: 'io' }, ...d.inputs.map((p) => tchip(p, false)), ...d.outputs.map((p) => tchip(p, true))));
+      el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-waits-node', d.type); e.dataTransfer.effectAllowed = 'copy'; });
+      return el;
+    }))) : [h('div', { class: 'empty' }, 'No node matches.')]));
+}
+canvas.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/x-waits-node')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+canvas.addEventListener('drop', (e) => {
+  const type = e.dataTransfer.getData('text/x-waits-node');
+  if (!type || !DEFS[type]) return;
+  e.preventDefault();
+  const [x, y] = toWorld(e.clientX, e.clientY);
+  const n = addNode(type, x - 20, y - 16); select(n.id); changed(false);
+});
+
+// ---------------------------------------------------------------- workspace: models
+const SUGGESTED_MODELS = [
+  ['HuggingFaceTB/SmolLM2-135M-Instruct', '135M · fastest, good for trying things'],
+  ['HuggingFaceTB/SmolLM2-360M-Instruct', '360M'],
+  ['Qwen/Qwen2.5-0.5B-Instruct', '494M · used by the restriction and efficiency templates'],
+  ['Qwen/Qwen2.5-1.5B-Instruct', '1.5B · slower on CPU'],
+  ['TinyLlama/TinyLlama-1.1B-Chat-v1.0', '1.1B · Llama architecture'],
+  ['openai-community/gpt2', '124M · classic GPT-2, no chat template'],
+];
+function useModel(id) {
+  let n = S.sel && S.nodes.get(S.sel);
+  if (!n || n.type !== 'LoadModel') {
+    const r = canvas.getBoundingClientRect(); const [x, y] = toWorld(r.left + 80, r.top + r.height / 2 - 60);
+    n = addNode('LoadModel', x, y); select(n.id);
+  }
+  setWidget(n, 'model_id', id);
+  setStatus(`Load Model → ${id}`);
+  renderModels();
+}
+async function renderModels() {
+  const inGraph = [...new Set([...S.nodes.values()].filter((n) => n.type === 'LoadModel').map((n) => n.widgets.model_id))];
+  const row = (id, d, acts) => h('div', { class: 'li', title: id }, h('span', { class: 't' }, id), h('span', { class: 'acts' }, ...acts), d ? h('span', { class: 'd' }, d) : null);
+  const btn = (label, fn) => h('button', { onclick: (e) => { e.stopPropagation(); fn(); } }, label);
+  $('#mdl-graph').replaceChildren(...(inGraph.length ? inGraph.map((id) => row(id, '', [btn('Weights', () => { Panel.load(id); Side.show('weights'); })]))
+    : [h('div', { class: 'empty' }, 'No Load Model node yet.')]));
+  $('#mdl-sugg').replaceChildren(...SUGGESTED_MODELS.map(([id, d]) => row(id, d, [btn('Use', () => useModel(id))])));
+  try {
+    const j = await (await fetch('/api/models')).json();
+    $('#mdl-total').textContent = j.models.length ? `· ${(j.total_mb / 1024).toFixed(1)} GB` : '';
+    $('#mdl-cache').replaceChildren(...(j.models.length ? j.models.map((m) => row(m.id, `${m.mb >= 1024 ? (m.mb / 1024).toFixed(1) + ' GB' : Math.round(m.mb) + ' MB'}` + (m.last_used ? ` · used ${ago(m.last_used * 1000)}` : ''),
+      [btn('Use', () => useModel(m.id)), btn('Weights', () => { Panel.load(m.id); Side.show('weights'); })]))
+      : [h('div', { class: 'empty' }, 'Nothing downloaded yet. Models download the first time a Load Model node runs.')]));
+  } catch { $('#mdl-cache').replaceChildren(h('div', { class: 'empty' }, 'Could not read the download cache.')); }
+}
+$('#mdl-add').addEventListener('click', () => { const v = $('#mdl-id').value.trim(); if (v) useModel(v); });
+$('#mdl-id').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#mdl-add').click(); });
+
+// ---------------------------------------------------------------- workspace: templates
+const TEMPLATES = [
+  ['starter', 'Steering, sweep & export', 'Learn a direction from contrasting prompts, steer with it, quantize, compare outputs token by token, sweep the strength, and export.', 'SmolLM2-135M'],
+  ['merge', 'Merge base + instruct', 'Blend two checkpoints of the same architecture and see which behaviours survive the merge.', 'SmolLM2-135M'],
+  ['evals', 'Score an edit with evals', 'Run built-in evals and a standard benchmark on an edited model against the original.', 'SmolLM2-135M'],
+  ['restrictions', 'Remove / add restrictions', 'Find the refusal direction, ablate it to remove refusals or steer to add them, then check the cost on ARC.', 'Qwen2.5-0.5B'],
+  ['topic', 'Restrict one topic: medical advice', 'Detect when a prompt is about a topic and refuse only then, or allow only that topic.', 'Qwen2.5-0.5B'],
+  ['efficiency', 'Shorter answers, less energy', 'Steer toward brief answers and measure tokens and CPU energy per answer, with a sweep of the strength.', 'Qwen2.5-0.5B'],
+];
+function renderTemplates() {
+  $('#tpl').replaceChildren(...TEMPLATES.map(([k, t, d, m]) => h('div', { class: 'tplc', onclick: () => { WF.newTab((EXAMPLES[k] || starter)(), t); setStatus(`Opened "${t}"`); } },
+    h('div', { class: 't' }, t), h('div', { class: 'd' }, d), h('div', { class: 'm' }, h('span', { class: 'chip' }, m)))));
+}
+
+// ---------------------------------------------------------------- workspace: shortcuts & settings
+const KEYS = [
+  ['Ctrl+Enter', 'Run the workflow'], ['Ctrl+Shift+Enter', 'Run the selected node'], ['Ctrl+.', 'Stop the run and clear the queue'],
+  ['Double-click canvas', 'Search and add a node (also right-click)'], ['Drag from an output dot', 'Connect; drop on empty canvas to add a matching node'],
+  ['Drag the background', 'Pan'], ['Mouse wheel', 'Zoom'], ['.', 'Fit everything in view'], ['= / -', 'Zoom in / out'], ['0', 'Zoom to 100%'],
+  ['Delete', 'Delete the selected node'], ['Ctrl+D', 'Duplicate (keeps inputs)'], ['Ctrl+B', 'Bypass the selected node'], ['Alt+C', 'Collapse the selected node'],
+  ['Double-click a title', 'Rename the node'], ['P', 'Show or hide the node panel'], ['N', 'Node library'], ['M', 'Minimap'], ['L', 'Show or hide links'],
+  ['Ctrl+S', 'Save the workflow'], ['Ctrl+Shift+S', 'Save as…'], ['Ctrl+O', 'Open a workflow file'], ['Alt+N', 'New workflow tab'], ['Esc', 'Close menus'],
+];
+function renderKeys() {
+  $('#keys').replaceChildren(h('table', {}, ...KEYS.map(([k, d]) => h('tr', {}, h('td', {}, ...k.split(' / ').flatMap((x, i) => [i ? ' / ' : '', h('kbd', {}, x)])), h('td', {}, d)))));
+}
+function renderPrefs() {
+  const pref = (label, desc, ctl) => h('div', { class: 'pref' }, h('span', {}, label), ctl, h('div', { class: 'd' }, desc));
+  const chk = (k) => { const c = h('input', { type: 'checkbox', checked: !!PREFS[k] }); c.addEventListener('change', () => setPref(k, c.checked)); return c; };
+  const wire = h('select', {}, [['spline', 'Curved'], ['straight', 'Straight'], ['step', 'Right angles']].map(([v, l]) => h('option', { value: v, selected: PREFS.wire === v }, l)));
+  wire.addEventListener('change', () => setPref('wire', wire.value));
+  $('#prefs').replaceChildren(
+    pref('Link style', 'How wires between nodes are drawn.', wire),
+    pref('Show links', 'Hide wires to see a crowded graph more clearly (L).', chk('links')),
+    pref('Minimap', 'Overview of the whole graph in the corner (M).', chk('minimap')),
+    pref('Snap to grid', 'Line nodes up on a 20-pixel grid while dragging.', chk('snap')),
+    pref('Descriptions on nodes', 'Show each node\'s full description on the canvas, not just in the node panel.', chk('descs')),
+    h('div', { class: 'pref' }, h('span', {}, 'Saved data'), h('button', { class: 'danger', onclick: () => {
+      if (!confirm('Forget all open tabs, saved workflows and settings in this app? This can\'t be undone.')) return;
+      for (const k of ['waits.tabs', 'waits.saved', 'waits.prefs', 'waits.graph', 'waits.props', 'waits.auto']) localStorage.removeItem(k);
+      location.reload();
+    } }, 'Reset everything'), h('div', { class: 'd' }, 'Workflows and settings are stored in this app on this computer only.')));
+}
+
+// ---------------------------------------------------------------- workspace: toolbar wiring
+function openAbout() {
+  $('#about').hidden = false;
+  fetch('/api/version').then((r) => r.json()).then((v) => { $('#about-ver').textContent = `v${v.version} · ${v.mode}`; }).catch(() => {});
+}
+$('#brand').addEventListener('click', openAbout);
+$('#about-close').addEventListener('click', () => ($('#about').hidden = true));
+$('#about').addEventListener('mousedown', (e) => { if (e.target.id === 'about') $('#about').hidden = true; });
+$('#btn-run').addEventListener('click', () => run());
+$('#btn-run-more').addEventListener('click', () => {
+  const m = $('#runmenu'), sel = S.sel && S.nodes.get(S.sel);
+  const mi = (label, key, fn, dis = false) => h('div', { class: 'mi' + (dis ? ' dis' : ''), onclick: () => { m.hidden = true; fn(); } }, label, key ? h('span', { class: 'k' }, key) : null);
+  m.replaceChildren(mi('Run the whole workflow', 'Ctrl+Enter', () => run()),
+    mi(sel ? `Run "${sel.title || sel.def.title}" only` : 'Run the selected node', 'Ctrl+Shift+Enter', () => run({ only: [sel.id] }), !sel || !sel.def.output_node),
+    mi('Queue it again', '', () => run()),
+    h('div', { class: 'msep' }), mi('Stop and clear the queue', 'Ctrl+.', cancelRun, !Q.jobs.some((j) => j.status === 'wait' || j.status === 'run')));
+  m.hidden = !m.hidden; $('#queuepop').hidden = true;
+});
+$('#btn-cancel').append(icon('stop'));
+$('#btn-cancel').addEventListener('click', cancelRun);
+$('#btn-queue').addEventListener('click', () => { const p = $('#queuepop'); p.hidden = !p.hidden; $('#runmenu').hidden = true; renderQueue(); });
+$('#qp-clear').addEventListener('click', () => { Q.jobs = Q.jobs.filter((j) => j.status === 'wait' || j.status === 'run'); renderQueue(); });
+$('#q-clear').addEventListener('click', () => $('#qp-clear').click());
+$('#con-clear').addEventListener('click', () => { LOG.length = 0; renderConsole(); });
+$('#con-err').addEventListener('change', renderConsole);
+$('#auto').addEventListener('change', () => localStorage.setItem('waits.auto', $('#auto').checked ? '1' : ''));
+$('#lib-q').addEventListener('input', renderLibrary);
+$('#wf-save').addEventListener('click', () => WF.saveActive(false));
+$('#wf-saveas').addEventListener('click', () => WF.saveActive(true));
+$('#btn-clear').addEventListener('click', () => { if (confirm('Delete every node in this tab?')) { load({ view: S.view, nodes: [], links: [] }); } });
+$('#btn-export').addEventListener('click', () => {
+  const name = (WF.active()?.name || 'waits-workflow').replace(/[^\w.-]+/g, '-');
+  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' })), download: name + '.json' });
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$('#btn-import').addEventListener('click', () => $('#file').click());
+$('#file').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try {
+    const g = JSON.parse(await f.text());
+    if (!g || !Array.isArray(g.nodes)) throw new Error('not a Waits workflow');
+    const unknown = g.nodes.filter((n) => !DEFS[n.type]).map((n) => n.type);
+    WF.newTab(g, f.name.replace(/\.json$/i, '').slice(0, 80));
+    setStatus(unknown.length ? `Opened ${f.name}; skipped unknown nodes: ${[...new Set(unknown)].join(', ')}` : `Opened ${f.name}`, unknown.length ? 'err' : '');
+  } catch (err) { setStatus(`Couldn't open ${f.name}: ${err.message}`, 'err'); }
+});
+for (const [id, ic, fn] of [['#z-fit', 'fit', fitView], ['#z-out', 'minus', () => zoomBy(1 / 1.2)], ['#z-in', 'plus', () => zoomBy(1.2)],
+  ['#z-map', 'map', () => setPref('minimap', !PREFS.minimap)], ['#z-links', 'link', () => setPref('links', !PREFS.links)]]) {
+  $(id).append(icon(ic)); $(id).addEventListener('click', fn);
+}
+$('#z-pct').addEventListener('click', () => zoomTo(1));
+document.querySelectorAll('i[data-icon]').forEach((el) => el.replaceWith(icon(el.dataset.icon)));
+$('#lm-wrap').addEventListener('wheel', (e) => e.stopPropagation());
+
 // ---------------------------------------------------------------- boot
 (async function init() {
   DEFS = Object.fromEntries((await (await fetch('/api/nodes')).json()).map((d) => [d.type, d]));
   $('#auto').checked = !!localStorage.getItem('waits.auto');
-  let g = null;
-  try { g = JSON.parse(localStorage.getItem('waits.graph')); } catch { /* ignore */ }
-  load(g && g.nodes && g.nodes.length ? g : starter());
+  Side.init(); Props.init();
+  setPref('wire', PREFS.wire);
+  WF.init();
+  renderQueue();
   const lm = [...S.nodes.values()].find((n) => n.type === 'LoadModel');
   Panel.load(lm ? lm.widgets.model_id : 'HuggingFaceTB/SmolLM2-135M-Instruct');
-  addEventListener('resize', drawWires);
+  addEventListener('resize', () => { drawWires(); placeSelTools(); });
 })();

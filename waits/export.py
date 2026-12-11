@@ -44,16 +44,25 @@ def safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "waits-export"
 
 
-def _find_converter(llama_cpp: str):
-    for root in (llama_cpp.strip(), os.environ.get("LLAMA_CPP_DIR", "")):
-        if root:
-            p = Path(root).expanduser() / "convert_hf_to_gguf.py"
-            if p.exists():
-                return p
-    return None
+def _find_converter():
+    """llama.cpp's converter, from LLAMA_CPP_DIR only (never from a graph, never from a network share)."""
+    root = os.environ.get("LLAMA_CPP_DIR", "").strip()
+    if not root or root.startswith(("\\\\", "//")):
+        return None
+    p = (Path(root).expanduser() / "convert_hf_to_gguf.py").resolve()
+    if str(p).startswith(("\\\\", "//")) or not p.is_file():
+        return None
+    return p
 
 
-def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str, llama_cpp: str, progress):
+def _python_exe():
+    """A real Python to run the converter. In the desktop build sys.executable is Waits.exe itself."""
+    if not getattr(sys, "frozen", False):
+        return sys.executable
+    return shutil.which("python") or shutil.which("py")
+
+
+def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str, progress):
     name = safe_name(name)
     out = EXPORT_DIR / name
     tdtype = DTYPES[dtype]
@@ -183,13 +192,15 @@ def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str
     gguf_file = None
     if gguf != "off":
         progress(3, 4, "converting to GGUF")
-        conv = _find_converter(llama_cpp)
+        conv, py = _find_converter(), _python_exe()
         if conv is None:
-            warnings.append("GGUF skipped: point 'llama_cpp' at a llama.cpp checkout (needs convert_hf_to_gguf.py) "
-                            "or set LLAMA_CPP_DIR.")
+            warnings.append("GGUF skipped: set the LLAMA_CPP_DIR environment variable to a local llama.cpp checkout "
+                            "(it needs convert_hf_to_gguf.py), then restart Waits.")
+        elif py is None:
+            warnings.append("GGUF skipped: the converter needs a Python install with llama.cpp's requirements on PATH.")
         else:
             target = out / f"{name}.{gguf}.gguf"
-            r = subprocess.run([sys.executable, str(conv), str(out), "--outfile", str(target), "--outtype", gguf],
+            r = subprocess.run([py, str(conv), str(out), "--outfile", str(target), "--outtype", gguf],
                                capture_output=True, text=True, timeout=7200)
             if r.returncode == 0 and target.exists():
                 gguf_file = target.name

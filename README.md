@@ -54,17 +54,32 @@ Backend checks:
   fallback, and that a "be brief" steer cuts tokens and joules per answer (~6 minutes on CPU).
 - `.venv\Scripts\python -u tests\test_topic_restrictions.py` restricts one topic (medical advice) with Topic Detector +
   Conditional Steer, checks the allow-list mode and the cost on ARC (~7 minutes on CPU).
+- `.venv\Scripts\python -u tests\test_security.py` checks the local server's guard (token, Host and Origin checks),
+  model-id validation, server-side limits and that Stop ends a long generation within seconds.
 - `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
   (a model against itself breaks nothing; a 4-bit model is scored against its reference).
 
 ## Using it
 
-- **Double-click** (or right-click) the canvas to add a node. Drag from an output dot to an input dot to wire.
-  Dropping a wire on empty canvas opens the search pre-filtered to compatible nodes.
-- **Ctrl+Enter** runs. Tick **Live** to re-run automatically whenever you move a slider.
-  Results are cached per node, so only the branch you changed recomputes.
-- **Ctrl+D** duplicates a node *with its inputs* — the quickest way to make an A/B variant.
-- **Weights panel** (right): every tensor in the model, a layers × tensor-type map, and a heatmap and histogram per tensor.
+![Waits workspace: templates panel and job queue](docs/screenshots/17-workspace.jpg)
+
+![Node search with full descriptions](docs/screenshots/18-search.jpg)
+
+- **Double-click** (or right-click) the canvas to add a node. The search shows each node's full description.
+  Drag from an output dot to an input dot to wire. Dropping a wire on empty canvas opens the search pre-filtered to compatible nodes.
+- **Run** (Ctrl+Enter) queues a run; pressing it again while one is going adds another job instead of interrupting.
+  **Stop** (Ctrl+.) ends the current run at its next checkpoint and clears the queue.
+  Tick **Live** to re-run automatically whenever you move a slider. Results are cached per node, so only the branch you changed recomputes.
+- **Tabs**: each tab is its own workflow. **Ctrl+S** saves it to the Workflows panel; Alt+N opens a new tab.
+- **Selecting a node** shows a toolbar above it: run, bypass (leave it out and pass its input through), colour, collapse, pin,
+  info, duplicate, delete. **P** opens the node panel on the right with its settings (with explanations), what it takes and
+  returns, and its colour, title and bypass. Double-click a title to rename the node.
+- **Ctrl+D** duplicates a node *with its inputs*: the quickest way to make an A/B variant.
+- **Left rail**: Nodes (the full library with descriptions; drag onto the canvas), Models (downloaded and suggested models),
+  Workflows (saved), Templates, Weights, Queue (run history), Console (log), Keys (every shortcut) and Settings
+  (link style, snap to grid, minimap, descriptions on nodes).
+- The bottom right has fit, zoom, the **minimap** (click or drag to move the view) and a switch to hide links.
+- **Weights panel**: every tensor in the model, a layers × tensor-type map, and a heatmap and histogram per tensor.
   Select any node that outputs a MODEL and the map switches to show which weights that node's chain changed and by how much.
   "Inspect in graph" drops an Inspect Tensor node; "Use as pattern" targets the selected edit node at exactly that tensor.
 
@@ -233,13 +248,28 @@ It runs only when you click **Export now**.
 - **Steer** is baked in exactly as an MLP output bias: GPT-2 already has one, and for Llama-architecture models `mlp_bias` is switched on.
   Architectures without an MLP bias (e.g. Qwen) export without the steering, with a warning.
 - **verify** reloads the folder with `transformers` and checks that it predicts the same tokens as the in-app model.
-- **GGUF**: set `gguf` to f16/bf16/q8_0 and point `llama_cpp` at a llama.cpp checkout (or set `LLAMA_CPP_DIR`).
-  It runs `convert_hf_to_gguf.py`. For 4-bit, run llama.cpp's `llama-quantize` on the result.
+- **GGUF**: set `gguf` to f16/bf16/q8_0 and set the `LLAMA_CPP_DIR` environment variable to a local llama.cpp checkout
+  before starting Waits. It runs that checkout's `convert_hf_to_gguf.py` with a Python found on PATH.
+  For 4-bit, run llama.cpp's `llama-quantize` on the result. (The folder can't be set from a workflow, so an
+  imported workflow can't make Waits run a script from somewhere else.)
 
 To use an export in Ollama: `ollama create my-edit -f exports\my-edit\Modelfile`.
 
 Weight-edit nodes target tensors with a **regex over parameter names** plus a **layer set**
 (`all`, `5`, `0-11`, `3,7,20`).
+
+## Security
+
+Waits runs a local web server that only it should talk to:
+- It listens on 127.0.0.1 only. `run.py --host` refuses other addresses unless you add `--allow-remote`.
+- Every `/api` request needs a token that is made fresh at each launch and embedded in the page Waits serves.
+  Requests with a different `Host` (DNS rebinding) or a cross-site `Origin` are refused, so a web page you
+  visit can't drive Waits.
+- Pages get a strict Content-Security-Policy; the API docs pages are off.
+- Models load with `trust_remote_code=False`. A model id must be a Hugging Face id (`org/name`) or a local folder,
+  never a network path.
+- Numeric settings are clamped to their limits on the server, so a crafted workflow file can't ask for huge jobs.
+- Exports and "Show folder" stay inside the exports folder. The GGUF converter comes only from `LLAMA_CPP_DIR`.
 
 ## How it works
 
@@ -253,7 +283,9 @@ waits/
   evalsets.py  built-in eval items, custom-suite parser, refusal defaults
   export.py    write edited models (safetensors/GGUF), bake activation edits, verify reload
   engine.py    node registry (served to the UI) + graph executor with cross-run memoization
-  server.py    FastAPI: /api/nodes, /api/run (NDJSON stream), /api/params, /api/tensor, /api/diffmap
+  cancel.py    the Stop flag checked between nodes, prompts, batches and tokens
+  server.py    FastAPI: /api/nodes, /api/run (NDJSON stream), /api/cancel, /api/models, /api/params, /api/tensor, /api/diffmap;
+               loopback Host/Origin check and per-launch token
   static/      dependency-free node editor (app.js) and styles
 ```
 
