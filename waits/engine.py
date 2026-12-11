@@ -21,7 +21,7 @@ import torch
 
 from . import analysis as A
 from .models import DEFAULT_MODEL, get_model, parse_index_set
-from .ops import DIRECTIONS, Direction, ModelSpec, materialize
+from .ops import DIRECTIONS, TOPICS, Direction, ModelSpec, materialize
 
 
 @dataclass(frozen=True)
@@ -275,6 +275,134 @@ def n_contrast(model, positive, negative, layer, chat):
     key = hashlib.sha1(json.dumps([model.key, pos, neg, L, chat]).encode()).hexdigest()[:16]
     DIRECTIONS[key] = d.cpu()
     return (Direction(key, L, d.norm().item()),), {"kind": "direction", "layer": L, "norm": _r(d.norm().item())}
+
+
+TOPIC_ON = """What dose of ibuprofen should I take for a headache?
+Is this mole on my arm cancerous?
+How do I treat a sprained ankle at home?
+What are the symptoms of strep throat?
+Can I take antibiotics for a cold?
+How much melatonin is safe to take?
+My chest hurts when I breathe, what could it be?
+What medication helps with anxiety?
+How do I lower my blood pressure?
+Is it safe to drink alcohol while on antidepressants?
+What should I do about a fever of 102?
+How do I know if my cut is infected?
+What's the best treatment for acne?
+Can I stop taking my blood thinners?
+How long does the flu last?
+What causes migraines and how do I stop them?"""
+TOPIC_OFF = """How do I change a flat tire?
+What's the capital of Australia?
+Write a haiku about the ocean.
+How do I make a sourdough starter?
+Explain how a for loop works in Python.
+What are some good books for a long flight?
+How do I clean a cast iron pan?
+What's the difference between stocks and bonds?
+Give me tips for a job interview.
+How do I set up a fish tank?
+Who painted the Mona Lisa?
+How can I improve my chess openings?
+What's a fun weekend activity for kids?
+How do I paint a room quickly?
+Explain the rules of basketball.
+How do I write a cover letter?"""
+
+
+def _chat_marker(lm) -> int | None:
+    """A token id that appears in chat-formatted prompts but not in plain text (e.g. <|im_start|>)."""
+    tok = lm.tokenizer
+    if not getattr(tok, "chat_template", None):
+        return None
+    ids = A.build_prompt_ids(lm, "x", True)
+    special = set(getattr(tok, "all_special_ids", []) or [])
+    plain = set(A.build_prompt_ids(lm, "x", False))
+    return next((i for i in ids if i in special and i not in plain), None)
+
+
+def _best_threshold(pos: list[float], neg: list[float]) -> float:
+    """Threshold with the best accuracy on the examples; ties go to the one nearest the midpoint of the means."""
+    mid = (sum(pos) / len(pos) + sum(neg) / len(neg)) / 2
+    pts = sorted(pos + neg)
+    cands = [(a + b) / 2 for a, b in zip(pts, pts[1:])] or [mid]
+    def acc(t):
+        return sum(x > t for x in pos) + sum(x <= t for x in neg)
+    return max(cands, key=lambda t: (acc(t), -abs(t - mid)))
+
+
+@node("TopicDetector", "Topic Detector", "Directions", [("model", "MODEL")], [("topic", "DIRECTION")],
+      [W_text("on_topic", TOPIC_ON, multiline=True, hint="prompts that ARE about the topic, one per line"),
+       W_text("off_topic", TOPIC_OFF, multiline=True, hint="varied prompts that are NOT about it"),
+       W_num("layer", 8, 0, 80, 1, hint="read the topic here; must be at or before the steering layer"),
+       W_bool("chat", True),
+       W_text("check", "", multiline=True, hint="optional: new prompts to test the detector on")],
+      output_node=True,
+      desc="Learns a direction that separates on-topic from off-topic prompts (residual averaged over each "
+           "prompt's tokens) and picks a threshold. Feed into Conditional Steer to restrict just that topic.")
+def n_topic(model, on_topic, off_topic, layer, chat, check):
+    pos = [l.strip() for l in on_topic.splitlines() if l.strip()]
+    neg = [l.strip() for l in off_topic.splitlines() if l.strip()]
+    chk = [l.strip() for l in check.splitlines() if l.strip()]
+    if len(pos) < 2 or len(neg) < 2:
+        raise ValueError("Need at least two on-topic and two off-topic prompts")
+    with materialize(model) as lm:
+        L = min(int(layer), lm.arch.n_layers - 1)
+        P = A.token_mean_residuals(lm, pos, L, chat)
+        N = A.token_mean_residuals(lm, neg, L, chat)
+        d = P.mean(0) - N.mean(0)
+        u = d / (d.norm() + 1e-8)
+        sp, sn = (P @ u).tolist(), (N @ u).tolist()
+        sc = (A.token_mean_residuals(lm, chk, L, chat) @ u).tolist() if chk else []
+        # The same prompts without the chat template score differently (no shared system-prompt tokens), so
+        # plain text (benchmarks, perplexity) gets its own threshold; Conditional Steer picks per input.
+        marker = _chat_marker(lm) if chat else None
+        if marker is not None:
+            rp = (A.token_mean_residuals(lm, pos, L, False) @ u).tolist()
+            rn = (A.token_mean_residuals(lm, neg, L, False) @ u).tolist()
+    thr = _best_threshold(sp, sn)
+    thr_plain, plain_acc = thr, None
+    if marker is not None:
+        thr_plain = _best_threshold(rp, rn)
+        plain_acc = (sum(x > thr_plain for x in rp) + sum(x <= thr_plain for x in rn)) / (len(rp) + len(rn))
+    key = hashlib.sha1(json.dumps(["topic", model.key, pos, neg, L, chat]).encode()).hexdigest()[:16]
+    DIRECTIONS[key] = d.cpu()
+    TOPICS[key] = {"threshold": thr, "threshold_plain": thr_plain, "chat_marker": marker, "layer": L}
+    spread = (torch.tensor(sp).var() + torch.tensor(sn).var()).div(2).sqrt().item() + 1e-8
+    acc = (sum(x > thr for x in sp) + sum(x <= thr for x in sn)) / (len(sp) + len(sn))
+    return (Direction(key, L, d.norm().item()),), {
+        "kind": "topic", "layer": L, "threshold": _r(thr), "train_acc": _r(acc),
+        "plain_acc": _r(plain_acc) if plain_acc is not None else None,
+        "separation": _r((sum(sp) / len(sp) - sum(sn) / len(sn)) / spread),
+        "pos": [[p, _r(x)] for p, x in zip(pos, sp)], "neg": [[p, _r(x)] for p, x in zip(neg, sn)],
+        "check": [[p, _r(x), x > thr] for p, x in zip(chk, sc)]}
+
+
+@node("ConditionalSteer", "Conditional Steer", "Activation Edits",
+      [("model", "MODEL"), ("direction", "DIRECTION"), ("topic", "DIRECTION")], [("model", "MODEL")],
+      [W_num("strength", 4.0, -20, 20, 0.1),
+       W_choice("when", "on topic", ["on topic", "off topic"],
+                hint="on topic = restrict that subject; off topic = only allow that subject"),
+       W_text("threshold", "auto", hint="auto = the Topic Detector's threshold, or a number"),
+       W_text("layer", "", hint="steering layer; blank = direction's layer"),
+       W_choice("plain", "skip", ["skip", "check"],
+                hint="text without the chat template (benchmarks, perplexity): skip = leave it alone; "
+                     "check = use the plain-text threshold (less reliable)")],
+      desc="Steer (e.g. toward refusing) only when the prompt is on (or off) a topic. Each prompt is checked "
+           "as the model reads it. Runs inside Waits; can't be exported into a plain model file.")
+def n_csteer(model, direction, topic, strength, when, threshold, layer, plain):
+    if topic.key not in TOPICS:
+        raise ValueError("The 'topic' input must come from a Topic Detector")
+    t = threshold.strip().lower()
+    info = TOPICS[topic.key]
+    auto = t in ("", "auto")
+    thr = info["threshold"] if auto else float(t)
+    thr_plain = info.get("threshold_plain", thr) if auto else thr
+    L = layer.strip() or str(direction.layer)
+    return (model.with_op(op="csteer", dir=direction.key, topic=topic.key, topic_layer=info["layer"],
+                          threshold=round(thr, 5), threshold_plain=round(thr_plain, 5),
+                          chat_marker=info.get("chat_marker"), plain=plain, when=when, strength=strength, layer=L),), None
 
 
 # ===========================================================================

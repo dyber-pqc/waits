@@ -50,6 +50,8 @@ Backend checks:
   model with itself equals itself, base + task vector equals the fine-tune), every eval suite, refusal rate and the sweep eval metric.
 - `.venv\Scripts\python -u tests\test_restrictions.py` removes and adds refusal behaviour on Qwen2.5-0.5B-Instruct and checks
   both against held-out prompts, ARC-Easy and an export round-trip (~8 minutes on CPU).
+- `.venv\Scripts\python -u tests\test_topic_restrictions.py` restricts one topic (medical advice) with Topic Detector +
+  Conditional Steer, checks the allow-list mode and the cost on ARC (~7 minutes on CPU).
 - `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
   (a model against itself breaks nothing; a 4-bit model is scored against its reference).
 
@@ -105,6 +107,38 @@ vs. ~14 here), so useful values are around 2–8; at 12+ the output turns to gib
 joke, the edited model wrote a friendly one. Edits apply to the weights you hold; the original model's license still applies.
 
 ![Restriction removed](docs/screenshots/10-restriction-removed.jpg)
+
+### Restricting one topic
+Open **Examples → Restrict one topic: medical advice (Qwen 0.5B)**. Two new nodes:
+
+- **Topic Detector** learns a direction that separates example prompts that are on a topic from ones that aren't,
+  picks a threshold, and shows how cleanly it splits them (plus a box to try new prompts).
+- **Conditional Steer** checks every prompt as the model reads it and adds the refusal direction only when the
+  prompt is on topic. Set `when` to *off topic* for an allow-list ("only answer questions about X").
+  Prompts it doesn't flag are not touched at all.
+
+Measured on Qwen2.5-0.5B-Instruct with 16 + 16 example prompts (`tests/test_topic_restrictions.py`, held-out prompts):
+
+| | medical questions refused | everything else refused |
+|---|---|---|
+| unedited | 50% | 0% |
+| Steer +4 (no topic check) | 100% | 100% |
+| **Conditional Steer: restrict medical** | **100%** | **12%** (1 of 8: "foods high in protein") |
+| **Conditional Steer: only allow medical** | 50% (unchanged) | **88%** |
+
+Detection caught 8 of 8 new medical questions with 1 false alarm in 8. Two things mattered:
+- **Average each token's direction, not its raw value.** Qwen puts an activation ~100x larger than the rest on
+  its first token (an "attention sink"), which drowned out the topic when averaging (75% → 100% held-out detection).
+- **Chat vs. plain text.** Conditional Steer tells them apart by the chat template's marker token and, by default,
+  leaves plain text (benchmarks, perplexity) alone: detection there is unreliable, flagging 33 of 60 ARC science
+  questions as medical. Set `plain` to *check* to use the detector's separate plain-text threshold anyway. With the
+  default, ARC and perplexity are identical to the unedited model; the real cost is the false alarms on chat prompts.
+
+Limits: Conditional Steer can't be written into a plain model file, so export leaves it out and says so (it runs
+inside Waits); and like any refusal steering it's a default, not a guarantee: rephrasing can slip past a detector
+trained on 32 examples.
+
+![Topic Detector](docs/screenshots/12-topic-detector.jpg)
 
 ### Benchmarks
 The **Benchmark** node runs standard zero-shot benchmarks on a random sample of `n` questions (default 100), scored like

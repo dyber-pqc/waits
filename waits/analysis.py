@@ -86,6 +86,30 @@ def residual_at(lm: Loaded, prompts: list[str], layer: int, chat: bool) -> torch
     return torch.stack(vecs).mean(0)
 
 
+def token_mean_dir(h: torch.Tensor, mask: torch.Tensor | None = None) -> torch.Tensor:
+    """[batch, seq, hidden] -> [batch, hidden]: mean of unit-length token vectors (padding excluded via mask)."""
+    h = h.float()
+    h = h / (h.norm(dim=-1, keepdim=True) + 1e-6)
+    if mask is None:
+        return h.mean(1)
+    m = mask.to(h.device, h.dtype)[..., None]
+    return (h * m).sum(1) / m.sum(1).clamp_min(1)
+
+
+def token_mean_residuals(lm: Loaded, prompts: list[str], layer: int, chat: bool) -> torch.Tensor:
+    """[n_prompts, hidden]: each prompt's residual stream after `layer`, every token scaled to unit length,
+    then averaged. Unit-scaling matters: many models put a huge activation on the first token (an "attention
+    sink", ~100x the others on Qwen2.5), which would otherwise swamp the average. Conditional Steer computes
+    the same statistic at run time (ops.token_mean_dir), so scores are comparable."""
+    vecs = []
+    for p in prompts:
+        ids = build_prompt_ids(lm, p, chat)
+        x = torch.tensor([ids], device=lm.device)
+        hs = lm.model(x, output_hidden_states=True).hidden_states
+        vecs.append(token_mean_dir(hs[layer + 1])[0])
+    return torch.stack(vecs)
+
+
 # ---------------------------------------------------------------------------
 def tensor_stats(t: torch.Tensor) -> dict:
     x = t.detach().float()

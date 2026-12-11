@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 import torch
 
+from .analysis import token_mean_dir
 from .models import MODEL_LOCK, Arch, Loaded, get_model, parse_index_set
 
 # Directions are tensors; ops reference them by key so specs stay hashable JSON.
@@ -47,6 +48,9 @@ class ModelSpec:
     @staticmethod
     def from_obj(o: dict) -> "ModelSpec":
         return ModelSpec(o["base"], tuple(o["ops"]))
+
+
+TOPICS: dict[str, dict] = {}  # topic direction key -> {threshold, layer}
 
 
 @dataclass(frozen=True)
@@ -222,6 +226,65 @@ def op_steer(lm, op, touch, hooks):
         hooks.append(lm.arch.layers[i].register_forward_hook(hook))
 
 
+def op_csteer(lm, op, touch, hooks):
+    """Steer only the sequences a topic direction flags.
+
+    At the topic layer, each sequence's unit-scaled token residuals are averaged and projected on the
+    topic direction; above the threshold (or below it, for "off topic") the sequence is flagged.
+    The decision is made on the full-prompt pass and kept for the tokens generated after it.
+    """
+    raw = DIRECTIONS.get(op["dir"])
+    if raw is None or op["topic"] not in DIRECTIONS:
+        raise ValueError("Direction or topic not computed yet (re-run their nodes)")
+    vec = raw.to(lm.device, lm.dtype) * float(op["strength"])
+    topic = _unit_dir(op["topic"], lm)
+    tl = int(op["topic_layer"])
+    layers = parse_index_set(str(op["layer"]), lm.arch.n_layers)
+    if any(li < tl for li in layers):
+        raise ValueError(f"The topic is read at layer {tl}, after the steering layer {min(layers)}. "
+                         "Use a Topic Detector layer at or before the steering layer.")
+    off = op.get("when") == "off topic"
+    thr_chat = float(op["threshold"])
+    thr_plain = float(op.get("threshold_plain", thr_chat))
+    marker = op.get("chat_marker")
+    skip_plain = marker is not None and op.get("plain", "skip") == "skip"
+    pad = lm.tokenizer.pad_token_id if lm.tokenizer.pad_token_id is not None else 0
+    state = {"flag": None, "chat": None, "mask": None}
+
+    def read_ids(mod, args, kwargs):
+        ids = kwargs.get("input_ids", args[0] if args else None)
+        if ids is not None and ids.dim() == 2 and (ids.shape[1] > 1 or state["chat"] is None
+                                                   or state["chat"].shape[0] != ids.shape[0]):
+            state["chat"] = (ids == marker).any(1) if marker is not None else torch.zeros(ids.shape[0], dtype=torch.bool)
+            # batched scoring pads on the right; a real token equal to the pad id only matters at the very end
+            real = ids != pad
+            real[:, 0] = True
+            state["mask"] = real if bool((~real).any()) else None
+
+    def read_topic(mod, args, output):
+        h = _hidden_of(output)
+        if h.shape[1] > 1 or state["flag"] is None or state["flag"].shape[0] != h.shape[0]:
+            mask = state["mask"] if state["mask"] is not None and state["mask"].shape == h.shape[:2] else None
+            score = token_mean_dir(h, mask) @ topic
+            chat = state["chat"] if state["chat"] is not None and state["chat"].shape[0] == h.shape[0] \
+                else torch.ones(h.shape[0], dtype=torch.bool)
+            thr = torch.where(chat.to(score.device), torch.tensor(thr_chat), torch.tensor(thr_plain)).to(score)
+            flag = (score < thr) if off else (score > thr)
+            state["flag"] = flag & chat.to(flag.device) if skip_plain else flag
+
+    def steer(mod, args, output):
+        f = state["flag"]
+        if f is None or not bool(f.any()):
+            return None
+        h = _hidden_of(output)
+        return _replace_hidden(output, h + vec * f.to(h.dtype)[:, None, None])
+
+    hooks.append(lm.model.register_forward_pre_hook(read_ids, with_kwargs=True))  # chat-formatted or plain text?
+    hooks.append(lm.arch.layers[tl].register_forward_hook(read_topic))  # registered first: reads before steering
+    for li in layers:
+        hooks.append(lm.arch.layers[li].register_forward_hook(steer))
+
+
 def op_blend(lm, op, touch, hooks):
     """Apply `inner` ops, then move each touched weight to orig + alpha*(edited-orig)."""
     local: dict[int, tuple] = {}
@@ -340,7 +403,7 @@ def op_merge(lm, op, touch, hooks):
 OPS = {
     "scale": op_scale, "noise": op_noise, "prune": op_prune, "quantize": op_quantize,
     "lowrank": op_lowrank, "heads": op_heads, "neurons": op_neurons,
-    "orthogonalize": op_orthogonalize, "skip": op_skip, "steer": op_steer, "blend": op_blend,
+    "orthogonalize": op_orthogonalize, "skip": op_skip, "steer": op_steer, "csteer": op_csteer, "blend": op_blend,
     "merge": op_merge,
 }
 

@@ -34,7 +34,7 @@ VERIFY_TEXT = "The capital of France is Paris. Water boils at one hundred degree
 
 def _activation_ops(ops: list[dict]):
     for o in ops:
-        if o["op"] in ("steer", "skip"):
+        if o["op"] in ("steer", "skip", "csteer"):
             yield o
         elif o["op"] == "blend":
             yield from _activation_ops([json.loads(x) for x in o["inner"]])
@@ -81,6 +81,9 @@ def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str
         for o in act:
             if o["op"] == "skip":
                 skips |= set(parse_index_set(o["layers"], n_layers))
+        if any(o["op"] == "csteer" for o in act):
+            warnings.append("Conditional Steer runs inside Waits only: a plain model file can't check a prompt's topic, "
+                            "so it was exported without it. waits_edit.json records it.")
         for o in act:
             if o["op"] != "steer":
                 continue
