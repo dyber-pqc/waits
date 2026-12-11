@@ -1,0 +1,206 @@
+"""Write an edited model to disk as a normal Hugging Face folder (safetensors),
+optionally convert it to GGUF, and verify the files reproduce the in-app model.
+
+Weight edits are already in the materialized tensors. Activation edits are baked
+where that is exact:
+  * Skip Layers  -> the layers are removed and the rest renumbered.
+  * Steer        -> added as an MLP output bias at that layer (GPT-2 has one; for
+                    Llama-architecture models `mlp_bias` is switched on with zero
+                    biases elsewhere). Other architectures: exported without it, with a warning.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import torch
+from safetensors.torch import save_file
+
+from .models import parse_index_set
+from .ops import DIRECTIONS, ModelSpec, materialize
+from .paths import EXPORT_DIR
+
+DTYPES = {"float16": torch.float16, "bfloat16": torch.bfloat16, "float32": torch.float32}
+_LAYER_KEY = re.compile(r"^(.*?(?:^|\.)(?:layers|h)\.)(\d+)(\..*)$")
+VERIFY_TEXT = "The capital of France is Paris. Water boils at one hundred degrees."
+
+
+def _activation_ops(ops: list[dict]):
+    for o in ops:
+        if o["op"] in ("steer", "skip"):
+            yield o
+        elif o["op"] == "blend":
+            yield from _activation_ops([json.loads(x) for x in o["inner"]])
+
+
+def safe_name(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "waits-export"
+
+
+def _find_converter(llama_cpp: str):
+    for root in (llama_cpp.strip(), os.environ.get("LLAMA_CPP_DIR", "")):
+        if root:
+            p = Path(root).expanduser() / "convert_hf_to_gguf.py"
+            if p.exists():
+                return p
+    return None
+
+
+def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str, llama_cpp: str, progress):
+    name = safe_name(name)
+    out = EXPORT_DIR / name
+    tdtype = DTYPES[dtype]
+    warnings: list[str] = []
+    baked: list[str] = []
+    t0 = time.time()
+
+    progress(0, 4, "materializing edits")
+    with materialize(spec) as lm:
+        model, arch = lm.model, lm.arch
+        cfg = copy.deepcopy(model.config)
+        n_layers = arch.n_layers
+
+        # 1) edited weights -> CPU copies in the target dtype (tied tensors once)
+        sd, seen = {}, set()
+        for k, v in model.state_dict().items():
+            if v.data_ptr() in seen:
+                continue
+            seen.add(v.data_ptr())
+            sd[k] = v.detach().to("cpu", torch.float32).clone()
+
+        # 2) bake activation edits
+        act = list(_activation_ops(spec.describe()))
+        skips: set[int] = set()
+        for o in act:
+            if o["op"] == "skip":
+                skips |= set(parse_index_set(o["layers"], n_layers))
+        for o in act:
+            if o["op"] != "steer":
+                continue
+            raw = DIRECTIONS.get(o["dir"])
+            if raw is None:
+                warnings.append("A steering direction was not computed; run the graph first.")
+                continue
+            vec = raw.float().cpu() * float(o["strength"])
+            for li in parse_index_set(str(o["layer"]), n_layers):
+                if li in skips:
+                    warnings.append(f"Steer at layer {li} dropped: that layer is skipped.")
+                    continue
+                wkey = next((k for k in sd if re.search(rf"(?:^|\.)(?:layers|h)\.{li}\.mlp\.(?:down_proj|c_proj)\.weight$", k)), None)
+                if wkey is None:
+                    warnings.append(f"Steer at layer {li}: no MLP output projection found; not exported.")
+                    continue
+                bkey = wkey[:-len("weight")] + "bias"
+                if bkey not in sd:
+                    if getattr(cfg, "model_type", "") == "llama" and hasattr(cfg, "mlp_bias"):
+                        if not cfg.mlp_bias:
+                            cfg.mlp_bias = True
+                            for k in list(sd):
+                                if re.search(r"mlp\.(gate_proj|up_proj|down_proj)\.weight$", k):
+                                    sd[k[:-len("weight")] + "bias"] = torch.zeros(sd[k].shape[0])
+                    else:
+                        warnings.append(f"Steer can't be baked into a {cfg.model_type} model (its MLP has no bias); "
+                                        "exported without steering.")
+                        break
+                sd[bkey] = sd[bkey] + vec
+                baked.append(f"steer → layer {li} MLP bias (strength {o['strength']})")
+
+        if skips:
+            keep = [i for i in range(n_layers) if i not in skips]
+            remap = {old: new for new, old in enumerate(keep)}
+            new_sd = {}
+            for k, v in sd.items():
+                m = _LAYER_KEY.match(k)
+                if m:
+                    i = int(m.group(2))
+                    if i in skips:
+                        continue
+                    k = f"{m.group(1)}{remap[i]}{m.group(3)}"
+                new_sd[k] = v
+            sd = new_sd
+            if hasattr(cfg, "num_hidden_layers"):
+                cfg.num_hidden_layers = len(keep)
+            if hasattr(cfg, "n_layer"):
+                cfg.n_layer = len(keep)
+            if getattr(cfg, "layer_types", None):
+                cfg.layer_types = [cfg.layer_types[i] for i in keep]
+            baked.append(f"removed layers {sorted(skips)} → {len(keep)} layers")
+
+        # reference logits from the live edited model, for verification
+        ref = None
+        if verify:
+            ids = lm.tokenizer(VERIFY_TEXT, return_tensors="pt")["input_ids"].to(lm.device)
+            ref = (ids.cpu(), model(ids).logits[0].float().cpu())
+        tokenizer = lm.tokenizer
+        gen_cfg = getattr(model, "generation_config", None)
+
+    # 3) write files
+    progress(1, 4, "writing safetensors")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    sd = {k: v.to(tdtype).contiguous() for k, v in sd.items()}
+    save_file(sd, out / "model.safetensors", metadata={"format": "pt"})
+    cfg.dtype = tdtype
+    cfg.save_pretrained(out)
+    tokenizer.save_pretrained(out)
+    if gen_cfg is not None:
+        gen_cfg.save_pretrained(out)
+    (out / "waits_edit.json").write_text(json.dumps({
+        "base_model": spec.base, "edits": spec.describe(), "baked": baked, "warnings": warnings,
+        "dtype": dtype, "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }, indent=2))
+    del sd
+
+    # 4) verify by reloading the folder like any other user would
+    check = None
+    if ref is not None:
+        progress(2, 4, "verifying reload")
+        from transformers import AutoModelForCausalLM
+
+        m2 = AutoModelForCausalLM.from_pretrained(out, dtype=torch.float32).eval()
+        with torch.no_grad():
+            got = m2(ref[0]).logits[0].float()
+        diff = (got - ref[1]).abs().max().item()
+        agree = (got.argmax(-1) == ref[1].argmax(-1)).float().mean().item()
+        check = {"max_logit_diff": round(diff, 5), "top1_agree": round(agree, 4),
+                 "ok": agree >= 0.95, "n_tokens": int(ref[0].shape[1])}
+        if not check["ok"]:
+            warnings.append("Reloaded model's predictions differ from the in-app model; see check.")
+        del m2
+
+    # 5) optional GGUF
+    gguf_file = None
+    if gguf != "off":
+        progress(3, 4, "converting to GGUF")
+        conv = _find_converter(llama_cpp)
+        if conv is None:
+            warnings.append("GGUF skipped: point 'llama_cpp' at a llama.cpp checkout (needs convert_hf_to_gguf.py) "
+                            "or set LLAMA_CPP_DIR.")
+        else:
+            target = out / f"{name}.{gguf}.gguf"
+            r = subprocess.run([sys.executable, str(conv), str(out), "--outfile", str(target), "--outtype", gguf],
+                               capture_output=True, text=True, timeout=7200)
+            if r.returncode == 0 and target.exists():
+                gguf_file = target.name
+            else:
+                tail = (r.stderr or r.stdout).strip().splitlines()[-6:]
+                warnings.append("GGUF conversion failed:\n" + "\n".join(tail))
+
+    (out / "Modelfile").write_text(f"FROM ./{gguf_file}\n" if gguf_file else "FROM .\n")
+
+    files = sorted(p.name for p in out.iterdir())
+    size = sum(p.stat().st_size for p in out.iterdir() if p.is_file())
+    progress(4, 4, "done")
+    return {
+        "path": str(out), "name": name, "files": files, "size_mb": round(size / 2**20, 1),
+        "baked": baked, "warnings": warnings, "check": check, "gguf": gguf_file,
+        "seconds": round(time.time() - t0, 1), "n_edits": len(spec.ops),
+    }

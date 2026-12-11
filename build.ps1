@@ -1,0 +1,25 @@
+# Build the Waits desktop app (Built by Dyber) -> dist\Waits\Waits.exe
+#   powershell -ExecutionPolicy Bypass -File build.ps1            # build
+#   powershell -ExecutionPolicy Bypass -File build.ps1 -Shortcut  # build + Start Menu shortcut
+#   powershell -ExecutionPolicy Bypass -File build.ps1 -Zip       # build + dist\Waits-win64.zip
+param([switch]$Shortcut, [switch]$Zip)
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+$py = ".venv\Scripts\python.exe"
+& $py -m pip install -q pyinstaller pywebview pillow
+& $py -m PyInstaller packaging\waits.spec --noconfirm --distpath dist --workpath build\pyinstaller
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+$exe = Join-Path $PSScriptRoot "dist\Waits\Waits.exe"
+Write-Host "Built $exe"
+if ($Shortcut) {
+  $lnk = Join-Path ([Environment]::GetFolderPath("Programs")) "Waits.lnk"
+  $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+  $s.TargetPath = $exe; $s.WorkingDirectory = Split-Path $exe; $s.IconLocation = "$exe,0"
+  $s.Description = "Waits - open-weight lab. Built by Dyber."
+  $s.Save()
+  Write-Host "Start Menu shortcut: $lnk"
+}
+if ($Zip) {
+  Compress-Archive -Path dist\Waits -DestinationPath dist\Waits-win64.zip -Force
+  Write-Host "Zipped: dist\Waits-win64.zip"
+}

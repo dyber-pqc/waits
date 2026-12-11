@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waits — open-weight lab · Built by Dyber</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="icon" type="image/png" href="/static/favicon.png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header id="bar">
+  <button class="brand" id="brand" title="About Waits"><img src="/static/logo.svg" alt=""> Waits <span class="sub">open-weight lab</span></button>
+  <span class="dyber" title="Built by Dyber">Built by Dyber</span>
+  <button id="btn-run" class="primary" title="Ctrl+Enter">▶ Run</button>
+  <label class="toggle" title="Re-run automatically when you change a value"><input type="checkbox" id="auto"> Live</label>
+  <span id="status">Ready</span>
+  <div class="spacer"></div>
+  <button id="btn-add" title="Double-click the canvas too">+ Node</button>
+  <select id="examples" title="Load a ready-made graph (replaces the current one)">
+    <option value="">Examples…</option>
+    <option value="starter">Steering, sweep &amp; export</option>
+    <option value="merge">Merge base + instruct</option>
+    <option value="evals">Score an edit with evals</option>
+    <option value="restrictions">Remove / add restrictions (Qwen 0.5B)</option>
+  </select>
+  <button id="btn-export" title="Download this graph as JSON">Save graph</button>
+  <button id="btn-import" title="Load a graph JSON file">Open graph</button>
+  <button id="btn-clear">Clear</button>
+  <button id="btn-weights" class="on">Weights ▸</button>
+  <input type="file" id="file" accept=".json" hidden>
+</header>
+<main>
+  <div id="canvas">
+    <div id="world"><svg id="wires"></svg></div>
+    <div id="hint">Drag from an output dot to an input to connect · Double-click to add a node · Scroll to zoom · Drag background to pan · Del removes</div>
+  </div>
+  <aside id="panel">
+    <div class="ph">
+      <h2>Weights</h2>
+      <div class="row"><input id="pm-model" placeholder="model id"><button id="pm-load">Load</button></div>
+      <div id="pm-summary" class="muted"></div>
+    </div>
+    <section>
+      <h3>Layer map <span class="muted" id="lm-mode">RMS per tensor, normalized per row</span></h3>
+      <div id="lm-wrap"><canvas id="layermap"></canvas><div id="lm-tip"></div></div>
+      <div id="lm-legend" class="muted"></div>
+    </section>
+    <section id="pm-detail" hidden>
+      <h3 id="pd-name"></h3>
+      <div class="muted" id="pd-shape"></div>
+      <canvas id="pd-heat"></canvas>
+      <canvas id="pd-hist" height="70"></canvas>
+      <div id="pd-stats" class="stats"></div>
+      <div class="row">
+        <button id="pd-inspect">Inspect in graph</button>
+        <button id="pd-pattern" title="Set as the regex pattern on the selected edit node">Use as pattern</button>
+      </div>
+    </section>
+    <section>
+      <h3>All tensors</h3>
+      <input id="pm-filter" placeholder="filter (e.g. layers.3. or mlp)">
+      <div id="pm-list"></div>
+    </section>
+  </aside>
+</main>
+<div id="search" hidden><input placeholder="Search nodes…"><div class="results"></div></div>
+<div id="ctx" hidden></div>
+<div id="about" hidden>
+  <div class="card">
+    <img src="/static/logo.svg" alt="A cartoon brain lifting a barbell made of weight matrices">
+    <h1>Waits</h1>
+    <p class="muted">An open-weight lab: load a model, edit its weights, and see what changes.</p>
+    <p class="by">Built by Dyber</p>
+    <p class="muted small" id="about-ver"></p>
+    <button id="about-close">Close</button>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

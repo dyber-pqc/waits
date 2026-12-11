@@ -1,0 +1,7 @@
+transformers>=5.0
+safetensors
+accelerate
+fastapi
+uvicorn[standard]
+# torch: install separately (CPU or CUDA build)
+# optional: pywebview  (for run.py --desktop)

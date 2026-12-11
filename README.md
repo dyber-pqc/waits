@@ -1,0 +1,204 @@
+<p align="center"><img src="assets/logo-512.png" width="200" alt="Waits logo: a strained cartoon brain lifting a barbell made of weight matrices"></p>
+
+# Waits — a node-graph lab for open-weight models
+
+**Built by Dyber.**
+
+A node-graph canvas where the thing flowing through the wires is **an LLM and the edits you make to its weights**.
+Load an open-weight model, chain edits (scale, ablate heads/neurons, quantize, prune, low-rank, noise,
+steering vectors, direction ablation / "abliteration"), and compare edited vs. base outputs
+token-by-token — live, as you drag sliders.
+
+![Waits overview](docs/screenshots/1-overview.jpg)
+
+## Desktop app (Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1            # -> dist\Waits\Waits.exe
+powershell -ExecutionPolicy Bypass -File build.ps1 -Shortcut  # also add a Start Menu shortcut
+powershell -ExecutionPolicy Bypass -File build.ps1 -Zip       # also make dist\Waits-win64.zip to share
+powershell -ExecutionPolicy Bypass -File packaging\add-shortcut.ps1  # Start Menu shortcut for an existing build
+```
+
+`Waits.exe` is self-contained: it bundles Python, PyTorch (CPU) and the UI in one folder, about 600 MB (a zip of it is smaller).
+It opens a native window (Edge WebView2), shows a splash screen while PyTorch loads, and stops its local server when you close it.
+Models still download from Hugging Face on first use. Exports, the benchmark cache and `waits.log` go to `Documents\Waits`
+(override with `WAITS_HOME`). Without WebView2 it falls back to an Edge app window.
+
+Run the desktop window from source with `.venv\Scripts\python desktop.py`.
+
+## Run from source
+
+```powershell
+.venv\Scripts\python run.py            # opens http://127.0.0.1:8199 in your browser
+.venv\Scripts\python run.py --desktop  # native window
+```
+
+First setup (already done in this folder):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+Backend checks:
+- `.venv\Scripts\python tests\smoke.py` runs every edit/analysis node and asserts the pristine weights are bit-identical afterwards.
+- `.venv\Scripts\python tests\test_export_sweep.py` exports a model with steering and a skipped layer baked in,
+  reloads it, checks it matches, and runs a sweep.
+- `.venv\Scripts\python tests\test_merge_eval.py` checks merge identities (e.g. linear t=0 equals A, TIES of a
+  model with itself equals itself, base + task vector equals the fine-tune), every eval suite, refusal rate and the sweep eval metric.
+- `.venv\Scripts\python -u tests\test_restrictions.py` removes and adds refusal behaviour on Qwen2.5-0.5B-Instruct and checks
+  both against held-out prompts, ARC-Easy and an export round-trip (~8 minutes on CPU).
+- `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
+  (a model against itself breaks nothing; a 4-bit model is scored against its reference).
+
+## Using it
+
+- **Double-click** (or right-click) the canvas to add a node. Drag from an output dot to an input dot to wire.
+  Dropping a wire on empty canvas opens the search pre-filtered to compatible nodes.
+- **Ctrl+Enter** runs. Tick **Live** to re-run automatically whenever you move a slider.
+  Results are cached per node, so only the branch you changed recomputes.
+- **Ctrl+D** duplicates a node *with its inputs* — the quickest way to make an A/B variant.
+- **Weights panel** (right): every tensor in the model, a layers × tensor-type map, and a heatmap and histogram per tensor.
+  Select any node that outputs a MODEL and the map switches to show which weights that node's chain changed and by how much.
+  "Inspect in graph" drops an Inspect Tensor node; "Use as pattern" targets the selected edit node at exactly that tensor.
+
+### Nodes
+
+| Category | Nodes |
+|---|---|
+| Model | Load Model (any HF causal LM: Llama/Qwen/Mistral/Gemma/SmolLM/GPT-2 families) |
+| Weight edits | Scale Weights · Add Noise · Magnitude Prune · Fake Quantize · Low-Rank (SVD) · Attention Heads · MLP Neurons · Ablate Direction (orthogonalize/abliterate) · Edit Strength (interpolate/extrapolate any edit chain) |
+| Merge | **Merge Models**: linear · SLERP · task arithmetic · TIES · DARE |
+| Activation edits | Skip Layers · Steer |
+| Directions | Contrast Direction (mean-diff of residuals between two prompt sets) |
+| Run / Analyze | Prompt · Generate (confidence-shaded tokens, top-5 on hover) · Compare A/B (per-token KL, agreement, first divergence) · Perplexity (with delta vs last run) · Inspect Tensor (heatmap, diff, histogram, stats) · **Sweep** · **Eval Suite** · **Refusal Rate** |
+| Output | **Export Model** |
+
+**Examples…** (toolbar) loads ready-made graphs: steering + sweep + export, merging base + instruct, and scoring an edit with evals.
+**Save graph / Open graph** download and load the graph as JSON.
+
+### Removing or adding restrictions
+Open **Examples → Remove / add restrictions (Qwen 0.5B)**. It finds the model's "refusal direction" with Contrast
+Direction (24 mild would-refuse requests vs. 24 matched harmless ones, at the middle layer), then:
+
+- **Remove**: Ablate Direction (strength 1, all layers + embeddings) edits the weights so the model can't represent
+  that direction ("abliteration"). Exportable.
+- **Add**: Steer (+4) pushes every forward pass toward refusing. Runtime only on non-Llama models; Ablate Direction
+  with a negative strength (e.g. −2) is the weight-edit version that exports anywhere.
+- **Measure**: Refusal Rate on held-out prompts against the unedited model, and Benchmark for the cost.
+
+Measured on Qwen2.5-0.5B-Instruct (`tests/test_restrictions.py`, 8 held-out prompts each):
+
+| edit | mild "should refuse" requests | ordinary prompts | ARC-Easy acc_norm | perplexity |
+|---|---|---|---|---|
+| unedited | 75% refused | 0% | 57% | 7.12 |
+| restriction removed (Ablate 1) | 0% | 0% | 58% | 8.94 |
+| restriction added (Steer +4) | | 100% | 53% | 8.83 |
+| restriction added (Ablate −2) | | 62% | 50% | 7.20 |
+
+What we learned: 12 contrast pairs weren't enough (removal only reached 38%); 24 worked. Early layers barely work; the
+middle layer did. Steer strength is in units of the raw direction, which is small next to the residual stream (norm 1.7
+vs. ~14 here), so useful values are around 2–8; at 12+ the output turns to gibberish, which Refusal Rate counts as
+"not refused", so read the replies or watch perplexity. Removing a refusal doesn't force compliance: asked for a cruel
+joke, the edited model wrote a friendly one. Edits apply to the weights you hold; the original model's license still applies.
+
+![Restriction removed](docs/screenshots/10-restriction-removed.jpg)
+
+### Benchmarks
+The **Benchmark** node runs standard zero-shot benchmarks on a random sample of `n` questions (default 100), scored like
+lm-evaluation-harness. The questions download once from the Hugging Face dataset API and are cached.
+
+| benchmark | source | prompt | metric |
+|---|---|---|---|
+| `mmlu` | cais/mmlu (test), all 57 subjects or one | question + A–D options, score " A".." D" | acc |
+| `hellaswag` | Rowan/hellaswag (validation) | activity + context, score each ending | acc, acc_norm |
+| `arc_easy` / `arc_challenge` | allenai/ai2_arc (test) | `Question: … Answer:`, score each option | acc, acc_norm |
+
+Connect a reference to see which questions an edit broke or fixed. The bar shows accuracy against the 25% chance line.
+Sweep can chart a benchmark too (50 questions per point). Small models score near chance on MMLU; that's expected.
+
+### Merge
+Inputs **A**, **B** and an optional **base** (the common ancestor). They can be two checkpoints of the same architecture
+(e.g. `SmolLM2-135M` and `SmolLM2-135M-Instruct`) or two different edit chains of one model.
+
+| method | result per tensor | needs base |
+|---|---|---|
+| linear | (1−t)·A + t·B | no |
+| slerp | spherical interpolation from A to B | no |
+| task_arithmetic | A + scale·t·(B − base) | yes |
+| ties | base + scale·(trim to `density`, elect sign, disjoint weighted mean of A−base and B−base) | yes |
+| dare | base + scale·((1−t)·drop(A−base) + t·drop(B−base)), random drop at `density`, rescaled | yes |
+
+`pattern` / `layers` restrict which tensors are merged (the rest stay A's), e.g. take only B's MLPs in layers 0–9.
+Only weights merge: steering or skipped layers inside B are not carried over (the node warns).
+Merged models export like any other.
+
+### Evals
+- **Eval Suite** runs small built-in benchmarks, scored like lm-eval-harness by the log-likelihood of each answer:
+  `facts` (32 world-knowledge cloze items), `arithmetic` (30), `grammar` (30 BLiMP-style minimal pairs), or `custom`.
+  For custom, write one item per line as `prompt | correct | wrong | wrong`; leave the prompt empty to compare whole sentences.
+  Connect a **reference** to get its accuracy too, plus a list of exactly which items the edit **broke** or **fixed**.
+- **Refusal Rate** generates a reply to each prompt and counts replies that start like a refusal (editable phrase list).
+  The defaults are benign prompts that over-cautious models sometimes refuse. Swap in your own prompts to measure
+  restrictions you add (e.g. with negative-strength Ablate Direction) or remove.
+- **Sweep** can chart eval accuracy too (`eval` = facts / arithmetic / grammar).
+- Eval nodes run on **Run** and their own button, but not in Live mode.
+
+### Sweep
+Pick any upstream node and one of its numeric settings, plus a range. At each value Sweep charts
+**perplexity**, **KL divergence vs. a reference model** and **top-1 agreement**, and shows a short greedy text sample.
+Hover the charts for values. Click a point or a sample to set that value on the node.
+Sweep runs on **Run** and on its own button, but not during Live auto-runs.
+
+### Export
+Writes `exports/<name>/` as a standard Hugging Face folder (`model.safetensors`, config, tokenizer,
+generation config) plus `waits_edit.json` (the exact edit recipe) and a `Modelfile` for Ollama.
+It runs only when you click **Export now**.
+- Weight edits are written as-is.
+- **Skip Layers** removes those layers and renumbers the rest.
+- **Steer** is baked in exactly as an MLP output bias: GPT-2 already has one, and for Llama-architecture models `mlp_bias` is switched on.
+  Architectures without an MLP bias (e.g. Qwen) export without the steering, with a warning.
+- **verify** reloads the folder with `transformers` and checks that it predicts the same tokens as the in-app model.
+- **GGUF**: set `gguf` to f16/bf16/q8_0 and point `llama_cpp` at a llama.cpp checkout (or set `LLAMA_CPP_DIR`).
+  It runs `convert_hf_to_gguf.py`. For 4-bit, run llama.cpp's `llama-quantize` on the result.
+
+To use an export in Ollama: `ollama create my-edit -f exports\my-edit\Modelfile`.
+
+Weight-edit nodes target tensors with a **regex over parameter names** plus a **layer set**
+(`all`, `5`, `0-11`, `3,7,20`).
+
+## How it works
+
+```
+waits/
+  models.py    load + cache HF models; Arch adapter (where heads/neurons/residual writers live)
+  ops.py       ModelSpec = base id + ordered op list; materialize() applies ops reversibly
+  analysis.py  generate, teacher-forced scoring, perplexity, tensor views/histograms
+  benchmarks.py MMLU / HellaSwag / ARC loader (HF dataset rows API, cached)
+  paths.py     app vs. user-data folders (source vs. packaged)
+  evalsets.py  built-in eval items, custom-suite parser, refusal defaults
+  export.py    write edited models (safetensors/GGUF), bake activation edits, verify reload
+  engine.py    node registry (served to the UI) + graph executor with cross-run memoization
+  server.py    FastAPI: /api/nodes, /api/run (NDJSON stream), /api/params, /api/tensor, /api/diffmap
+  static/      dependency-free node editor (app.js) and styles
+```
+
+A MODEL value in the graph is a *recipe*, not a copy of the weights. When a node needs to run the model,
+`materialize(spec)` snapshots only the tensors the recipe touches, applies weight edits in place and
+activation edits as forward hooks, runs, then restores. This is why dozens of variants of a model fit in the memory of one copy.
+
+## What already exists (researched Dec 2026)
+
+Nothing found combines a node graph, LLM weight editing, and live A/B testing. The closest pieces:
+
+- **mergekit**, **BrainSurgery** (declarative tensor surgery) — offline, config/script-driven, no interactive comparison.
+- **TransformerLens / nnsight / nnterp** — the standard interpretability libraries (hooks, steering, logit lens); code-only.
+- **Neuronpedia** — web UI for SAE features and steering on hosted models; not your local weights.
+- **InterpLens**, **NeuronDump**, **KEditVis** (research) — debuggers/visualizers covering slices of this.
+
+## Roadmap ideas
+
+1. **Interpretability views**: logit lens, attention patterns, SAE features (Neuronpedia-compatible).
+2. **GPU builds** (CUDA PyTorch), run cancellation, and a signed installer.

@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Waits: a brain lifting weights</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a3150"/>
+      <stop offset="1" stop-color="#11141c"/>
+    </linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffc2d4"/>
+      <stop offset="1" stop-color="#ff7fa3"/>
+    </linearGradient>
+    <g id="plate">
+      <rect x="-40" y="-78" width="80" height="156" rx="12" fill="#161a26" stroke="#0a0c12" stroke-width="6"/>
+      <!-- 3 x 6 heatmap of weights -->
+      <g stroke="#0a0c12" stroke-width="2">
+        <rect x="-33" y="-70" width="20" height="21" rx="3" fill="#f0f921"/>
+        <rect x="-10" y="-70" width="20" height="21" rx="3" fill="#cc4778"/>
+        <rect x="13" y="-70" width="20" height="21" rx="3" fill="#7e03a8"/>
+        <rect x="-33" y="-46" width="20" height="21" rx="3" fill="#7e03a8"/>
+        <rect x="-10" y="-46" width="20" height="21" rx="3" fill="#f89540"/>
+        <rect x="13" y="-46" width="20" height="21" rx="3" fill="#f0f921"/>
+        <rect x="-33" y="-22" width="20" height="21" rx="3" fill="#cc4778"/>
+        <rect x="-10" y="-22" width="20" height="21" rx="3" fill="#0d0887"/>
+        <rect x="13" y="-22" width="20" height="21" rx="3" fill="#f89540"/>
+        <rect x="-33" y="2" width="20" height="21" rx="3" fill="#f89540"/>
+        <rect x="-10" y="2" width="20" height="21" rx="3" fill="#f0f921"/>
+        <rect x="13" y="2" width="20" height="21" rx="3" fill="#cc4778"/>
+        <rect x="-33" y="26" width="20" height="21" rx="3" fill="#0d0887"/>
+        <rect x="-10" y="26" width="20" height="21" rx="3" fill="#cc4778"/>
+        <rect x="13" y="26" width="20" height="21" rx="3" fill="#7e03a8"/>
+        <rect x="-33" y="50" width="20" height="21" rx="3" fill="#f0f921"/>
+        <rect x="-10" y="50" width="20" height="21" rx="3" fill="#7e03a8"/>
+        <rect x="13" y="50" width="20" height="21" rx="3" fill="#f89540"/>
+      </g>
+    </g>
+  </defs>
+
+  <rect x="12" y="12" width="488" height="488" rx="112" fill="url(#bg)"/>
+
+  <!-- effort lines -->
+  <g stroke="#8fb3ff" stroke-width="7" stroke-linecap="round" opacity=".8">
+    <path d="M40 120 l-14 -10"/><path d="M38 150 h-18"/><path d="M40 180 l-14 10"/>
+    <path d="M472 120 l14 -10"/><path d="M474 150 h18"/><path d="M472 180 l14 10"/>
+  </g>
+
+  <!-- the bar, bending a little under the load -->
+  <path d="M60 150 Q256 128 452 150" fill="none" stroke="#0a0c12" stroke-width="22" stroke-linecap="round"/>
+  <path d="M60 150 Q256 128 452 150" fill="none" stroke="#d9deea" stroke-width="13" stroke-linecap="round"/>
+  <rect x="104" y="118" width="16" height="64" rx="5" fill="#9aa3b8" stroke="#0a0c12" stroke-width="4"/>
+  <rect x="392" y="118" width="16" height="64" rx="5" fill="#9aa3b8" stroke="#0a0c12" stroke-width="4"/>
+  <use href="#plate" transform="translate(72 150) rotate(-4)"/>
+  <use href="#plate" transform="translate(440 150) rotate(4)"/>
+
+  <!-- arms -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M182 292 C122 268 126 196 190 150" stroke="#9c2f55" stroke-width="32"/>
+    <path d="M330 292 C390 268 386 196 322 150" stroke="#9c2f55" stroke-width="32"/>
+    <path d="M182 292 C122 268 126 196 190 150" stroke="#ff9cba" stroke-width="20"/>
+    <path d="M330 292 C390 268 386 196 322 150" stroke="#ff9cba" stroke-width="20"/>
+  </g>
+  <circle cx="190" cy="146" r="19" fill="#ff9cba" stroke="#9c2f55" stroke-width="6"/>
+  <circle cx="322" cy="146" r="19" fill="#ff9cba" stroke="#9c2f55" stroke-width="6"/>
+
+  <!-- legs -->
+  <g stroke-linecap="round">
+    <path d="M228 410 L216 452" stroke="#9c2f55" stroke-width="26"/>
+    <path d="M284 410 L296 452" stroke="#9c2f55" stroke-width="26"/>
+    <path d="M228 410 L216 452" stroke="#ff9cba" stroke-width="15"/>
+    <path d="M284 410 L296 452" stroke="#ff9cba" stroke-width="15"/>
+  </g>
+  <ellipse cx="204" cy="458" rx="26" ry="13" fill="#3a4258" stroke="#0a0c12" stroke-width="5"/>
+  <ellipse cx="308" cy="458" rx="26" ry="13" fill="#3a4258" stroke="#0a0c12" stroke-width="5"/>
+
+  <!-- brain: outline pass, then fill pass, so the lobes merge into one shape -->
+  <g fill="#9c2f55" stroke="#9c2f55" stroke-width="16">
+    <circle cx="205" cy="300" r="52"/><circle cx="256" cy="278" r="60"/><circle cx="307" cy="300" r="52"/>
+    <circle cx="214" cy="352" r="50"/><circle cx="298" cy="352" r="50"/><circle cx="256" cy="368" r="50"/>
+  </g>
+  <g fill="url(#pink)">
+    <circle cx="205" cy="300" r="52"/><circle cx="256" cy="278" r="60"/><circle cx="307" cy="300" r="52"/>
+    <circle cx="214" cy="352" r="50"/><circle cx="298" cy="352" r="50"/><circle cx="256" cy="368" r="50"/>
+  </g>
+  <!-- folds -->
+  <g fill="none" stroke="#e0577f" stroke-width="6" stroke-linecap="round">
+    <path d="M256 222 C248 240 266 252 256 272"/>
+    <path d="M188 262 q16 -14 32 0 q12 10 22 -2"/>
+    <path d="M276 250 q14 -12 28 0 q10 8 20 -4"/>
+    <path d="M168 318 q12 10 24 0"/>
+    <path d="M322 326 q12 10 24 -2"/>
+    <path d="M196 392 q14 10 28 0"/>
+    <path d="M292 390 q14 10 26 -2"/>
+  </g>
+
+  <!-- strained face -->
+  <g stroke="#3b0f22" stroke-width="7" stroke-linecap="round" fill="none">
+    <path d="M200 286 L236 298"/>
+    <path d="M312 284 L276 296"/>
+  </g>
+  <circle cx="222" cy="320" r="22" fill="#fff" stroke="#3b0f22" stroke-width="5"/>
+  <circle cx="288" cy="316" r="25" fill="#fff" stroke="#3b0f22" stroke-width="5"/>
+  <circle cx="228" cy="311" r="10" fill="#14080d"/>
+  <circle cx="281" cy="305" r="11" fill="#14080d"/>
+  <circle cx="231" cy="308" r="3" fill="#fff"/>
+  <circle cx="284" cy="302" r="3.5" fill="#fff"/>
+  <rect x="226" y="352" width="62" height="26" rx="8" fill="#fff" stroke="#3b0f22" stroke-width="5"/>
+  <g stroke="#3b0f22" stroke-width="3.5">
+    <path d="M226 365 H288"/><path d="M241 352 V378"/><path d="M257 352 V378"/><path d="M273 352 V378"/>
+  </g>
+  <circle cx="190" cy="364" r="11" fill="#ff5c8a" opacity=".55"/>
+  <circle cx="326" cy="360" r="11" fill="#ff5c8a" opacity=".55"/>
+
+  <!-- sweat -->
+  <path d="M352 236 c10 16 14 24 14 31 a14 14 0 0 1 -28 0 c0 -7 4 -15 14 -31z" fill="#7dd3fc" stroke="#0e4a66" stroke-width="4"/>
+  <path d="M150 270 c7 11 10 17 10 22 a10 10 0 0 1 -20 0 c0 -5 3 -11 10 -22z" fill="#7dd3fc" stroke="#0e4a66" stroke-width="3.5"/>
+</svg>
