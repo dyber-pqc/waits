@@ -22,7 +22,7 @@ If you want to build Waits into a product or service **without** releasing your 
 for example a closed-source app, an internal platform you don't want to open, or a hosted offering, you can buy a
 commercial license from Dyber. It replaces the AGPL's obligations with commercial terms and can include support.
 
-To ask about a commercial license, contact Dyber through https://github.com/dyber-pqc.
+To ask about a commercial license, email **partnerships@dyber.org**.
 
 ## Models are licensed separately
 

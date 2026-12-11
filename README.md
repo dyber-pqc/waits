@@ -340,7 +340,7 @@ Weight-edit nodes target tensors with a **regex over parameter names** plus a **
 
 Waits is dual-licensed: free under the **GNU AGPL-3.0** ([LICENSE](LICENSE)), or under a **commercial license**
 from Dyber for products and services that don't want the AGPL's source-sharing obligations. See
-[LICENSING.md](LICENSING.md). Models you load keep their own licenses. Contributions:
+[LICENSING.md](LICENSING.md); commercial licensing: partnerships@dyber.org. Models you load keep their own licenses. Contributions:
 [CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
 
 ## Security
