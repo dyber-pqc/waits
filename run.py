@@ -4,6 +4,7 @@
     python run.py --desktop    # native window (same as: python desktop.py)
 """
 import argparse
+import os
 import threading
 import time
 import webbrowser
@@ -22,6 +23,8 @@ def main():
     a = ap.parse_args()
     if a.host not in ("127.0.0.1", "localhost", "::1") and not a.allow_remote:
         ap.error(f"--host {a.host} would expose Waits to other machines; add --allow-remote if you really mean it")
+    if a.host not in ("127.0.0.1", "localhost", "::1"):
+        os.environ["WAITS_NO_TERMINAL"] = "1"  # never offer a shell to other machines
     url = f"http://{a.host}:{a.port}"
 
     if a.desktop:

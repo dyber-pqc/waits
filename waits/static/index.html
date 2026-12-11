@@ -7,6 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
 <link rel="icon" type="image/png" href="/static/favicon.png">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="stylesheet" href="/static/vendor/xterm/xterm.css">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -92,11 +93,6 @@
     <div id="q-list" class="list"></div>
   </section>
 
-  <section class="sp" data-p="console">
-    <div class="pad row"><button id="con-clear">Clear</button><label class="toggle"><input type="checkbox" id="con-err"> Errors only</label></div>
-    <div id="con"></div>
-  </section>
-
   <section class="sp" data-p="shortcuts"><div id="keys" class="pad"></div></section>
 
   <section class="sp" data-p="settings"><div id="prefs" class="pad"></div></section>
@@ -137,6 +133,18 @@
   <div id="stats"><span id="st-count"></span><span id="status">Ready</span></div>
 </main>
 
+<section id="bottom" hidden aria-label="Terminal and logs">
+  <div id="bt-resize" title="Drag to resize"></div>
+  <div class="bh">
+    <div id="bt-tabs" role="tablist"></div>
+    <button class="ibtn" id="bt-new" title="New terminal (Ctrl+Shift+`)" aria-label="New terminal"></button>
+    <span class="spacer"></span>
+    <div id="bt-logtools" class="row"><button id="con-clear" class="link">Clear</button><label class="toggle"><input type="checkbox" id="con-err"> Errors only</label></div>
+    <button class="ibtn" id="bt-close" title="Hide panel (Ctrl+`)" aria-label="Hide panel"></button>
+  </div>
+  <div id="bt-body"><div class="bp" data-b="logs" role="tabpanel"><div id="con"></div></div></div>
+</section>
+
 <aside id="props" hidden>
   <div class="ph2"><input id="pr-title" spellcheck="false" aria-label="Node title"><button class="ibtn" id="pr-close" title="Close (P)" aria-label="Close node panel"></button></div>
   <div class="ptabs" role="tablist">
@@ -157,6 +165,8 @@
     <button id="about-close">Close</button>
   </div>
 </div>
+<script src="/static/vendor/xterm/xterm.js"></script>
+<script src="/static/vendor/xterm/addon-fit.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

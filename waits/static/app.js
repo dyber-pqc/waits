@@ -427,6 +427,8 @@ canvas.addEventListener('contextmenu', (e) => {
   if (e.target === canvas || e.target === world || e.target === wires) { e.preventDefault(); openSearch(e.clientX, e.clientY); }
 });
 addEventListener('keydown', (e) => {
+  if (e.ctrlKey && isBackquote(e)) { e.preventDefault(); if (e.shiftKey) Bottom.newTerminal(); else Bottom.toggle(); return; }
+  if (e.target.closest?.('#bt-body .term')) return; // keys typed in a terminal belong to the shell
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), sel = S.sel && S.nodes.get(S.sel);
   if (mod && e.shiftKey && e.key === 'Enter') { e.preventDefault(); if (sel) run({ only: [sel.id] }); return; }
@@ -697,15 +699,16 @@ const LOG = [];
 let unseenErrors = 0;
 function log(kind, text) {
   LOG.push({ kind, text, t: new Date() }); if (LOG.length > 500) LOG.shift();
-  if (kind === 'e' && Side.current !== 'console') { unseenErrors++; Side.badge('console', unseenErrors); }
-  if (Side.current === 'console') renderConsole();
+  const showing = Bottom.open && Bottom.tab === 'logs';
+  if (kind === 'e' && !showing) { unseenErrors++; Side.badge('console', unseenErrors); Bottom.renderTabs(); }
+  if (showing) renderConsole();
 }
 function renderConsole() {
   const only = $('#con-err').checked;
   const rows = LOG.filter((l) => !only || l.kind === 'e');
   $('#con').replaceChildren(...(rows.length ? rows.map((l) => h('div', { class: l.kind }, h('span', { class: 'tm' }, l.t.toLocaleTimeString()), l.text))
     : [h('div', { class: 'empty' }, 'Nothing logged yet.')]));
-  const box = $('#side .sp[data-p="console"]'); box.scrollTop = box.scrollHeight;
+  const box = $('#bt-body .bp[data-b="logs"]'); box.scrollTop = box.scrollHeight;
 }
 
 // ---------------------------------------------------------------- results
@@ -1389,13 +1392,16 @@ const PANELS = [
   ['nodes', 'Nodes', 'nodes', 'Node library'], ['models', 'Models', 'models', 'Models'], ['workflows', 'Workflows', 'flows', 'Workflows'],
   ['templates', 'Templates', 'templates', 'Templates'], ['weights', 'Weights', 'weights', 'Weights'], ['queue', 'Queue', 'queue', 'Job queue'],
 ];
-const PANELS_BOTTOM = [['console', 'Console', 'console', 'Console'], ['shortcuts', 'Keys', 'keys', 'Keyboard shortcuts'], ['settings', 'Settings', 'settings', 'Settings']];
+const PANELS_BOTTOM = [['shortcuts', 'Keys', 'keys', 'Keyboard shortcuts'], ['settings', 'Settings', 'settings', 'Settings']];
 const Side = {
   current: null,
   init() {
     const mk = ([id, label, ic, title]) => h('button', { class: 'rbtn', 'data-p': id, title, 'aria-label': title, onclick: () => this.toggle(id) }, icon(ic), h('span', {}, label));
     $('#rail .rtop').replaceChildren(...PANELS.map(mk));
-    $('#rail .rbot').replaceChildren(...PANELS_BOTTOM.map(mk),
+    $('#rail .rbot').replaceChildren(
+      h('button', { class: 'rbtn', 'data-p': 'console', title: 'Terminal and logs (Ctrl+`)', 'aria-label': 'Terminal and logs', onclick: () => Bottom.toggle() },
+        icon('console'), h('span', {}, 'Terminal')),
+      ...PANELS_BOTTOM.map(mk),
       h('button', { class: 'rbtn', title: 'About Waits', 'aria-label': 'About Waits', onclick: openAbout }, icon('help'), h('span', {}, 'About')));
     $('#side-close').append(icon('x'));
     $('#side-close').addEventListener('click', () => this.toggle(this.current));
@@ -1405,7 +1411,7 @@ const Side = {
     this.current = id;
     document.body.classList.toggle('side-open', !!id);
     $('#side').hidden = !id;
-    document.querySelectorAll('.rbtn[data-p]').forEach((b) => b.classList.toggle('on', b.dataset.p === id));
+    document.querySelectorAll('.rbtn[data-p]:not([data-p="console"])').forEach((b) => b.classList.toggle('on', b.dataset.p === id));
     document.querySelectorAll('#side .sp').forEach((p) => p.classList.toggle('on', p.dataset.p === id));
     if (id) $('#side-title').textContent = [...PANELS, ...PANELS_BOTTOM].find((p) => p[0] === id)[3];
     if (id === 'nodes') { renderLibrary(); setTimeout(() => $('#lib-q').focus(), 0); }
@@ -1414,16 +1420,150 @@ const Side = {
     if (id === 'templates') renderTemplates();
     if (id === 'weights') { Panel.drawMap(); Panel.refreshDiff(); }
     if (id === 'queue') renderQueue();
-    if (id === 'console') { unseenErrors = 0; this.badge('console', 0); renderConsole(); }
     if (id === 'shortcuts') renderKeys();
     if (id === 'settings') renderPrefs();
-    requestAnimationFrame(() => { drawWires(); placeSelTools(); });
+    requestAnimationFrame(() => { drawWires(); placeSelTools(); Bottom.fitActive(); });
   },
   badge(id, n) {
     const b = $(`.rbtn[data-p="${id}"]`);
     if (!b) return;
     b.querySelector('.badge')?.remove();
     if (n) b.append(h('span', { class: 'badge' }, n > 99 ? '99+' : n));
+  },
+};
+
+// ---------------------------------------------------------------- workspace: bottom panel (logs and real terminals)
+// Each terminal is a real shell on this computer (PowerShell on Windows) in a pseudo-console, streamed over a
+// WebSocket that only this page can open (see /api/terminal in server.py). Running from source, .venv's python comes first.
+const isBackquote = (e) => e.code === 'Backquote' || e.key === '`' || e.key === '~';
+const TERM_THEME = {
+  background: '#0e0e10', foreground: '#e6e6ea', cursor: '#3b82f6', cursorAccent: '#0e0e10', selectionBackground: '#3b82f655',
+  black: '#1a1a1d', red: '#ff6b6b', green: '#4fd1a5', yellow: '#ffb454', blue: '#5b9bff', magenta: '#c792ea', cyan: '#5ccfe6', white: '#d6d6dc',
+  brightBlack: '#6b6b74', brightRed: '#ff8a8a', brightGreen: '#7ee2bd', brightYellow: '#ffcb7d', brightBlue: '#82b4ff', brightMagenta: '#dab4f5', brightCyan: '#8be0f0', brightWhite: '#ffffff',
+};
+const Bottom = {
+  open: false, tab: 'logs', terms: [], seq: 0,
+  height: +localStorage.getItem('waits.bottomH') || 300,
+  init() {
+    $('#bt-new').append(icon('plus'));
+    $('#bt-close').append(icon('x'));
+    $('#bt-new').addEventListener('click', () => this.newTerminal());
+    $('#bt-close').addEventListener('click', () => this.show(false));
+    const grip = $('#bt-resize');
+    grip.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); grip.setPointerCapture(e.pointerId); grip.classList.add('drag');
+      const y0 = e.clientY, h0 = this.height;
+      const move = (ev) => { this.height = h0 + (y0 - ev.clientY); this.clampHeight(); };
+      const up = () => { grip.classList.remove('drag'); grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up);
+        localStorage.setItem('waits.bottomH', Math.round(this.height)); };
+      grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up);
+    });
+    grip.addEventListener('dblclick', () => { this.height = this.height > innerHeight * 0.5 ? 300 : innerHeight * 0.7; this.clampHeight(); });
+    new ResizeObserver(() => this.fitActive()).observe($('#bt-body'));
+    this.renderTabs();
+  },
+  clampHeight() {
+    this.height = Math.max(120, Math.min(this.height, innerHeight - 160));
+    if (this.open) this.apply();
+  },
+  apply() {
+    document.documentElement.style.setProperty('--bottom', this.open ? Math.round(this.height) + 'px' : '0px');
+    document.body.classList.toggle('bottom-open', this.open);
+    $('#bottom').hidden = !this.open;
+    $('.rbtn[data-p="console"]')?.classList.toggle('on', this.open);
+    $('#bt-logtools').hidden = this.tab !== 'logs';
+    document.querySelectorAll('#bt-body .bp').forEach((p) => p.classList.toggle('on', p.dataset.b === this.tab));
+    requestAnimationFrame(() => { drawWires(); placeSelTools(); this.fitActive(); });
+  },
+  // Opening shows the logs if there are errors you haven't seen, else the last tab you used, starting a terminal if there is none.
+  toggle() {
+    if (this.open) this.show(false);
+    else if (unseenErrors) this.show(true, 'logs');
+    else if (!this.terms.length) this.newTerminal();
+    else this.show(true);
+  },
+  show(open, tab = this.tab) {
+    this.open = open; this.tab = tab;
+    if (tab !== 'logs' && !this.term(tab)) this.tab = 'logs';
+    if (open && this.tab === 'logs') { unseenErrors = 0; Side.badge('console', 0); renderConsole(); }
+    this.apply(); this.renderTabs();
+    if (open && this.tab !== 'logs') requestAnimationFrame(() => this.term(this.tab)?.term.focus());
+    if (!open && document.activeElement?.closest?.('#bottom')) document.activeElement.blur();
+  },
+  term(id) { return this.terms.find((t) => t.id === id); },
+  renderTabs() {
+    const tabBtn = (id, label, ic, extra = {}) => h('button', { class: 'bt' + (this.tab === id ? ' on' : '') + (extra.cls || ''), role: 'tab',
+      'aria-selected': String(this.tab === id), title: extra.title || label, onclick: () => this.show(true, id),
+      onauxclick: (e) => { if (e.button === 1 && extra.close) extra.close(); } },
+      icon(ic), h('span', { class: 'nm' }, label), extra.badge ? h('span', { class: 'n' }, extra.badge) : null,
+      extra.close ? h('span', { class: 'x', title: 'Close terminal', onclick: (e) => { e.stopPropagation(); extra.close(); } }, icon('x')) : null);
+    $('#bt-tabs').replaceChildren(
+      tabBtn('logs', 'Logs', 'queue', { badge: unseenErrors > 99 ? '99+' : unseenErrors || 0, title: 'What Waits did: runs, results and errors' }),
+      ...this.terms.map((t) => tabBtn(t.id, t.title, 'console', { cls: t.exited ? ' exited' : '', close: () => this.closeTerminal(t),
+        title: t.exited ? `${t.title} (exited — press Enter in it to restart)` : `${t.title}: a shell on this computer` })),
+    );
+  },
+  fitActive() {
+    const t = this.open && this.term(this.tab);
+    if (!t) return;
+    try { t.fit.fit(); } catch { /* not laid out yet */ }
+  },
+  newTerminal() {
+    if (!window.Terminal || !window.FitAddon) { log('e', 'The terminal library did not load.'); this.show(true, 'logs'); return; }
+    const id = 'term' + (++this.seq);
+    const el = h('div', { class: 'bp term', 'data-b': id, role: 'tabpanel' });
+    $('#bt-body').append(el);
+    const term = new Terminal({
+      fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace', fontSize: 13, lineHeight: 1.15,
+      cursorBlink: true, scrollback: 5000, theme: TERM_THEME, allowTransparency: false,
+    });
+    const fit = new FitAddon.FitAddon();
+    term.loadAddon(fit);
+    const t = { id, title: `Terminal ${this.seq}`, term, fit, el, ws: null, exited: false };
+    this.terms.push(t);
+    this.show(true, id);
+    term.open(el);
+    try { fit.fit(); } catch { /* fitted again by the ResizeObserver */ }
+    // Windows-style clipboard: Ctrl+C copies when text is selected (otherwise it interrupts), Ctrl+V and Ctrl+Shift+V paste.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type !== 'keydown') return true;
+      if (e.ctrlKey && isBackquote(e)) return false;
+      if (e.ctrlKey && e.code === 'KeyC' && (e.shiftKey || term.hasSelection())) {
+        navigator.clipboard?.writeText(term.getSelection()).catch(() => {}); term.clearSelection(); return false;
+      }
+      if (e.ctrlKey && e.code === 'KeyV') return false; // let the browser fire its paste event, which xterm turns into input
+      return true;
+    });
+    term.onData((d) => {
+      if (t.ws?.readyState === WebSocket.OPEN) t.ws.send(JSON.stringify({ t: 'i', d }));
+      else if (t.exited && d === '\r') { term.reset(); this.connect(t); }
+    });
+    term.onResize(({ cols, rows }) => { if (t.ws?.readyState === WebSocket.OPEN) t.ws.send(JSON.stringify({ t: 'r', cols, rows })); });
+    this.connect(t);
+    term.focus();
+  },
+  connect(t) {
+    t.exited = false; this.renderTabs();
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/api/terminal?cols=${t.term.cols}&rows=${t.term.rows}`, ['waits', API_TOKEN]);
+    t.ws = ws;
+    ws.onmessage = (e) => t.term.write(e.data);
+    ws.onclose = (e) => {
+      if (t.ws !== ws) return;
+      t.ws = null; t.exited = true;
+      if (e.code === 1008) t.term.write('\r\n\x1b[31mThe terminal is off: Waits was started for other machines (--host), or this window is out of date. Reload Waits.\x1b[0m\r\n');
+      else if (e.code === 1006) t.term.write('\r\n\x1b[31mLost the connection to Waits.\x1b[0m\r\n');
+      t.term.write('\x1b[2mPress Enter to start a new shell.\x1b[0m\r\n');
+      this.renderTabs();
+    };
+  },
+  closeTerminal(t) {
+    const ws = t.ws; t.ws = null; ws?.close();
+    t.term.dispose(); t.el.remove();
+    const i = this.terms.indexOf(t);
+    this.terms.splice(i, 1);
+    if (this.tab === t.id) this.show(this.open, this.terms[Math.min(i, this.terms.length - 1)]?.id || 'logs');
+    else this.renderTabs();
   },
 };
 
@@ -1811,6 +1951,7 @@ const KEYS = [
   ['Delete', 'Delete the selected node'], ['Ctrl+D', 'Duplicate (keeps inputs)'], ['Ctrl+B', 'Bypass the selected node'], ['Alt+C', 'Collapse the selected node'],
   ['Double-click a title', 'Rename the node'], ['P', 'Show or hide the node panel'], ['N', 'Node library'], ['M', 'Minimap'], ['L', 'Show or hide links'],
   ['Ctrl+S', 'Save the workflow'], ['Ctrl+Shift+S', 'Save as…'], ['Ctrl+O', 'Open a workflow file'], ['Alt+N', 'New workflow tab'], ['Esc', 'Close menus'],
+  ['Ctrl+`', 'Show or hide the terminal and logs'], ['Ctrl+Shift+`', 'New terminal'], ['Ctrl+C with text selected', 'Copy from the terminal (Ctrl+V pastes)'],
 ];
 function renderKeys() {
   $('#keys').replaceChildren(h('table', {}, ...KEYS.map(([k, d]) => h('tr', {}, h('td', {}, ...k.split(' / ').flatMap((x, i) => [i ? ' / ' : '', h('kbd', {}, x)])), h('td', {}, d)))));
@@ -1892,11 +2033,11 @@ $('#lm-wrap').addEventListener('wheel', (e) => e.stopPropagation());
 (async function init() {
   DEFS = Object.fromEntries((await (await fetch('/api/nodes')).json()).map((d) => [d.type, d]));
   $('#auto').checked = !!localStorage.getItem('waits.auto');
-  Side.init(); Props.init();
+  Side.init(); Props.init(); Bottom.init();
   setPref('wire', PREFS.wire);
   WF.init();
   renderQueue();
   const lm = [...S.nodes.values()].find((n) => n.type === 'LoadModel');
   Panel.load(lm ? lm.widgets.model_id : 'HuggingFaceTB/SmolLM2-135M-Instruct');
-  addEventListener('resize', () => { drawWires(); placeSelTools(); });
+  addEventListener('resize', () => { drawWires(); placeSelTools(); Bottom.clampHeight(); });
 })();

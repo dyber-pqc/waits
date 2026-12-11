@@ -26,6 +26,7 @@ hiddenimports = (
     collect_submodules("transformers", filter=keep)
     + collect_submodules("uvicorn")
     + collect_submodules("waits")
+    + collect_submodules("winpty")
     + ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr"]
 )
 
@@ -35,9 +36,14 @@ datas = [
 ]
 datas += collect_data_files("transformers", include_py_files=False)
 datas += collect_data_files("webview")
+# The Terminal panel's shell: pywinpty loads conpty.dll and runs OpenConsole.exe from its own folder, and has no hook.
+import winpty  # noqa: E402
+
+_WINPTY = os.path.dirname(winpty.__file__)
+binaries = [(os.path.join(_WINPTY, f), "winpty") for f in os.listdir(_WINPTY) if f.endswith((".dll", ".exe", ".pyd"))]
 datas += collect_data_files("kernels")  # transformers 5 imports kernels, which reads python_depends.json at import
 for pkg in ("transformers", "tokenizers", "safetensors", "huggingface_hub", "torch", "tqdm", "regex", "requests",
-            "packaging", "filelock", "numpy", "pyyaml", "accelerate", "kernels", "fastapi", "uvicorn", "starlette", "pydantic"):
+            "packaging", "filelock", "numpy", "pyyaml", "accelerate", "kernels", "fastapi", "uvicorn", "starlette", "pydantic", "pywinpty", "websockets"):
     try:
         datas += copy_metadata(pkg)
     except Exception:
@@ -47,6 +53,7 @@ a = Analysis(
     [os.path.join(ROOT, "desktop.py")],
     pathex=[ROOT],
     datas=datas,
+    binaries=binaries,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "matplotlib", "IPython", "jupyter", "notebook", "torchvision", "torchaudio",
               "tensorflow", "keras", "jax", "flax", "pandas", "scipy", "sklearn", "PIL.ImageQt", "PyQt5", "PySide6"],

@@ -57,6 +57,8 @@ Backend checks:
   Conditional Steer, checks the allow-list mode and the cost on ARC (~7 minutes on CPU).
 - `.venv\Scripts\python -u tests\test_security.py` checks the local server's guard (token, Host and Origin checks),
   model-id validation, server-side limits and that Stop ends a long generation within seconds.
+- `.venv\Scripts\python -u tests\test_terminal.py` checks that the terminal refuses connections without the token or
+  from another site, runs PowerShell with the app's Python, follows resizes, and ends its shell when closed.
 - `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
   (a model against itself breaks nothing; a 4-bit model is scored against its reference).
 
@@ -77,8 +79,13 @@ Backend checks:
   returns, and its colour, title and bypass. Double-click a title to rename the node.
 - **Ctrl+D** duplicates a node *with its inputs*: the quickest way to make an A/B variant.
 - **Left rail**: Nodes (the full library with descriptions; drag onto the canvas), Models (downloaded and suggested models),
-  Workflows (saved), Templates, Weights, Queue (run history), Console (log), Keys (every shortcut) and Settings
+  Workflows (saved), Templates, Weights, Queue (run history), Terminal, Keys (every shortcut) and Settings
   (link style, snap to grid, minimap, descriptions on nodes).
+- **Terminal** (Ctrl+`): a panel under the canvas with the **Logs** (runs, results, errors) and real terminals.
+  Each terminal is a PowerShell on your computer in a Windows pseudo-console, so prompts, colours, Ctrl+C and
+  full-screen programs work. **+** (Ctrl+Shift+`) opens another; drag the panel's top edge to resize it.
+  Running from source it starts in the project folder with `.venv` first on PATH, so `python` and `pip` are the ones
+  Waits uses; the desktop app starts in `%LOCALAPPDATA%\Waits`. Select text and press Ctrl+C to copy; Ctrl+V pastes.
 - The bottom right has fit, zoom, the **minimap** (click or drag to move the view) and a switch to hide links.
 - **Weights panel**: every tensor in the model, a layers × tensor-type map, and a heatmap and histogram per tensor.
   Select any node that outputs a MODEL and the map switches to show which weights that node's chain changed and by how much.
@@ -266,6 +273,9 @@ Waits runs a local web server that only it should talk to:
 - Every `/api` request needs a token that is made fresh at each launch and embedded in the page Waits serves.
   Requests with a different `Host` (DNS rebinding) or a cross-site `Origin` are refused, so a web page you
   visit can't drive Waits.
+- The Terminal panel is a real shell running as you, so it gets the same checks over its WebSocket: a loopback
+  `Host`, a loopback `Origin`, and the per-launch token. It is switched off whenever `--host` makes Waits reachable
+  from other machines, and every shell ends when its tab, the window or Waits closes.
 - Pages get a strict Content-Security-Policy; the API docs pages are off.
 - Models load with `trust_remote_code=False`. A model id must be a Hugging Face id (`org/name`) or a local folder,
   never a network path.
@@ -285,9 +295,10 @@ waits/
   export.py    write edited models (safetensors/GGUF), bake activation edits, verify reload
   engine.py    node registry (served to the UI) + graph executor with cross-run memoization
   cancel.py    the Stop flag checked between nodes, prompts, batches and tokens
+  terminal.py  the Terminal panel's shell (ConPTY via pywinpty on Windows, a pty elsewhere)
   server.py    FastAPI: /api/nodes, /api/run (NDJSON stream), /api/cancel, /api/models, /api/params, /api/tensor, /api/diffmap;
-               loopback Host/Origin check and per-launch token
-  static/      dependency-free node editor (app.js) and styles
+               /api/terminal (WebSocket); loopback Host/Origin check and per-launch token
+  static/      node editor (app.js) and styles; vendor/xterm is xterm.js (MIT) for the terminal
 ```
 
 A MODEL value in the graph is a *recipe*, not a copy of the weights. When a node needs to run the model,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import queue
@@ -10,12 +11,13 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import analysis as A
+from . import terminal
 from .cancel import CANCEL
 from .engine import diff_map, nodes_public, run_graph
 from .paths import APP_ROOT, EXPORT_DIR
@@ -112,6 +114,71 @@ def api_cancel():
     """Stop the running graph at its next checkpoint (between nodes, prompts, batches or tokens)."""
     CANCEL.set()
     return {"ok": True}
+
+
+@app.websocket("/api/terminal")
+async def api_terminal(ws: WebSocket, cols: int = 100, rows: int = 30):
+    """A real shell for the Terminal panel. The HTTP guard doesn't see WebSockets, so the same checks are made here:
+    local Host, a local Origin (browsers always send one on WebSockets), and the per-launch token, which the page
+    sends as a WebSocket subprotocol because browsers can't add headers to WebSockets (and query strings get logged)."""
+    origin = ws.headers.get("origin", "")
+    protocols = ws.scope.get("subprotocols") or []
+    ok = (_hostname(ws.headers.get("host", "")) in LOCAL_HOSTS and origin and _hostname(origin) in LOCAL_HOSTS
+          and "waits" in protocols and any(secrets.compare_digest(p, TOKEN) for p in protocols))
+    if not ok or not terminal.enabled():
+        await ws.close(code=1008)
+        return
+    await ws.accept(subprotocol="waits")
+    try:
+        sh = await asyncio.to_thread(terminal.open_shell, cols, rows)
+    except Exception as e:  # noqa: BLE001
+        await ws.send_text(f"\r\nCouldn't start a shell: {type(e).__name__}: {e}\r\n")
+        await ws.close()
+        return
+    loop = asyncio.get_running_loop()
+    out: asyncio.Queue = asyncio.Queue()
+
+    def reader():
+        while True:
+            try:
+                data = sh.read()
+            except Exception:  # noqa: BLE001  (EOF: the shell exited)
+                break
+            if data:
+                loop.call_soon_threadsafe(out.put_nowait, data)
+            elif not sh.alive():
+                break
+        loop.call_soon_threadsafe(out.put_nowait, None)
+
+    async def pump():
+        while True:
+            data = await out.get()
+            if data is None:
+                break
+            while not out.empty():  # coalesce bursts of output into one message
+                nxt = out.get_nowait()
+                if nxt is None:
+                    out.put_nowait(None)
+                    break
+                data += nxt
+            await ws.send_text(data)
+        await ws.send_text("\r\n\x1b[2m[shell exited]\x1b[0m\r\n")
+        await ws.close()
+
+    threading.Thread(target=reader, daemon=True).start()
+    task = asyncio.create_task(pump())
+    try:
+        while True:
+            msg = json.loads(await ws.receive_text())
+            if msg.get("t") == "i":
+                sh.write(str(msg.get("d", ""))[:65536])
+            elif msg.get("t") == "r":
+                sh.resize(max(20, min(int(msg["cols"]), 500)), max(5, min(int(msg["rows"]), 200)))
+    except (WebSocketDisconnect, RuntimeError, ValueError, KeyError, TypeError):
+        pass
+    finally:
+        task.cancel()
+        terminal.close_shell(sh)
 
 
 @app.get("/api/models")
