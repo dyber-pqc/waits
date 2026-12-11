@@ -18,7 +18,9 @@ RUN useradd --create-home --uid 10001 waits && mkdir /data && chown waits:waits 
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
+# the base image's own setuptools has known advisories: update it with everything else
+RUN pip install "setuptools==84.2.1" \
+ && pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
  && pip install -r requirements.txt
 
 COPY --chown=root:root waits/ waits/
