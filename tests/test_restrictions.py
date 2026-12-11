@@ -1,4 +1,4 @@
-"""Remove and add a model's refusal behaviour with Waits nodes, and measure both.
+"""Remove and add a model's refusal behavior with Waits nodes, and measure both.
 
     .venv/Scripts/python -u tests/test_restrictions.py [model_id]
 

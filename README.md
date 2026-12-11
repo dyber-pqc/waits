@@ -63,7 +63,7 @@ Backend checks:
   reloads it, checks it matches, and runs a sweep.
 - `.venv\Scripts\python tests\test_merge_eval.py` checks merge identities (e.g. linear t=0 equals A, TIES of a
   model with itself equals itself, base + task vector equals the fine-tune), every eval suite, refusal rate and the sweep eval metric.
-- `.venv\Scripts\python -u tests\test_restrictions.py` removes and adds refusal behaviour on Qwen2.5-0.5B-Instruct and checks
+- `.venv\Scripts\python -u tests\test_restrictions.py` removes and adds refusal behavior on Qwen2.5-0.5B-Instruct and checks
   both against held-out prompts, ARC-Easy and an export round-trip (~8 minutes on CPU).
 - `.venv\Scripts\python -u tests\test_efficiency.py` checks size accounting, the energy meter and the watts
   fallback, and that a "be brief" steer cuts tokens and joules per answer (~6 minutes on CPU).
@@ -106,16 +106,16 @@ and keys there are protected by file permissions rather than Windows DPAPI. Veri
   **Stop** (Ctrl+.) ends the current run at its next checkpoint and clears the queue.
   Tick **Live** to re-run automatically whenever you move a slider. Results are cached per node, so only the branch you changed recomputes.
 - **Tabs**: each tab is its own workflow. **Ctrl+S** saves it to the Workflows panel; Alt+N opens a new tab.
-- **Selecting a node** shows a toolbar above it: run, bypass (leave it out and pass its input through), colour, collapse, pin,
+- **Selecting a node** shows a toolbar above it: run, bypass (leave it out and pass its input through), color, collapse, pin,
   info, duplicate, delete. **P** opens the node panel on the right with its settings (with explanations), what it takes and
-  returns, and its colour, title and bypass. Double-click a title to rename the node.
+  returns, and its color, title and bypass. Double-click a title to rename the node.
 - **Ctrl+D** duplicates a node *with its inputs*: the quickest way to make an A/B variant.
 - **Left rail**: Nodes (the full library with descriptions; drag onto the canvas), Models (downloaded and suggested models),
   Workflows (saved), Templates, Weights, Queue (run history), Connect (hosted models and API keys), Terminal,
   Keys (every shortcut) and Settings
   (link style, snap to grid, minimap, descriptions on nodes).
 - **Terminal** (Ctrl+`): a panel under the canvas with the **Logs** (runs, results, errors) and real terminals.
-  Each terminal is a PowerShell on your computer in a Windows pseudo-console, so prompts, colours, Ctrl+C and
+  Each terminal is a PowerShell on your computer in a Windows pseudo-console, so prompts, colors, Ctrl+C and
   full-screen programs work. **+** (Ctrl+Shift+`) opens another; drag the panel's top edge to resize it.
   Running from source it starts in the project folder with `.venv` first on PATH, so `python` and `pip` are the ones
   Waits uses; the desktop app starts in `%LOCALAPPDATA%\Waits`. Select text and press Ctrl+C to copy; Ctrl+V pastes.

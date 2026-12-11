@@ -1018,7 +1018,7 @@ function renderEval(ui, kids) {
       ui.ref_acc_norm != null ? ` · reference ${pct(ui.ref_acc_norm)}` : '') : null,
     ui.chance != null ? h('div', { class: 'chance' }, h('i', { style: `left:${ui.chance * 100}%`, title: 'random guessing' }),
       h('b', { style: `width:${ui.acc * 100}%` }), ui.ref_acc != null ? h('u', { style: `left:${ui.ref_acc * 100}%`, title: 'reference' }) : null) : null,
-    ui.chance != null ? h('div', { class: 'muted small' }, `bar: accuracy · grey tick = chance (${pct(ui.chance)})` + (ui.ref_acc != null ? ' · pink tick = reference' : '')) : null));
+    ui.chance != null ? h('div', { class: 'muted small' }, `bar: accuracy · gray tick = chance (${pct(ui.chance)})` + (ui.ref_acc != null ? ' · pink tick = reference' : '')) : null));
   const hasRef = ui.ref_acc != null;
   const changed = (r) => hasRef && r.ok !== r.ref_ok;
   const row = (r) => {
@@ -1639,7 +1639,7 @@ const Props = {
     const n = this.node, body = $('#pr-body'), t = $('#pr-title');
     if (!n) {
       t.value = 'No node selected'; t.disabled = true;
-      body.replaceChildren(h('div', { class: 'empty' }, 'Click a node to see and edit its settings here, read what it does, or rename and colour it.'));
+      body.replaceChildren(h('div', { class: 'empty' }, 'Click a node to see and edit its settings here, read what it does, or rename and color it.'));
       return;
     }
     t.disabled = false; t.value = n.title || n.def.title;
@@ -1660,11 +1660,11 @@ const Props = {
         h('h4', {}, 'Node id'), h('div', { class: 'muted' }, `#${n.id} · type ${n.type}`));
     } else {
       const sw = h('div', { class: 'swatches' }, NODE_COLORS.map((c) => h('b', {
-        class: (n.color || '') === c ? 'on' : '', title: c || 'Category colour', style: `background:${c || CAT_COLORS[n.def.category] || '#888'}`,
+        class: (n.color || '') === c ? 'on' : '', title: c || 'Category color', style: `background:${c || CAT_COLORS[n.def.category] || '#888'}`,
         onclick: () => { n.color = c; styleNode(n); save(); this.render(); },
       })));
       const tog = (label, key, fn, desc) => h('div', { class: 'pref' }, h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: !!n[key], onchange: fn }), label), h('div', { class: 'd' }, desc));
-      kids.push(h('h4', {}, 'Colour'), sw,
+      kids.push(h('h4', {}, 'Color'), sw,
         tog('Bypass', 'bypass', () => toggleBypass(n), 'Leave this node out of runs; whatever is wired into it passes straight through (Ctrl+B).'),
         tog('Collapsed', 'collapsed', () => toggleCollapse(n), 'Show only the title bar (Alt+C).'),
         tog('Pinned', 'pinned', () => togglePin(n), 'Stop the node from being dragged.'),
@@ -1810,7 +1810,7 @@ function placeSelTools() {
     seltools.replaceChildren(
       n.def.output_node ? b('play', 'Run this node (Ctrl+Shift+Enter)', () => run({ only: [n.id] }), 'run') : '',
       b('bypass', n.bypass ? 'Turn bypass off (Ctrl+B)' : 'Bypass: pass inputs straight through (Ctrl+B)', () => toggleBypass(n), n.bypass ? 'on' : ''),
-      b('palette', 'Colour', (e) => colorMenu(e, n)),
+      b('palette', 'Color', (e) => colorMenu(e, n)),
       b('collapse', 'Collapse (Alt+C)', () => toggleCollapse(n)),
       b('pin', n.pinned ? 'Unpin' : 'Pin in place', () => togglePin(n), n.pinned ? 'on' : ''),
       h('span', { class: 'sep' }),
@@ -1822,7 +1822,7 @@ function placeSelTools() {
 function colorMenu(e, n) {
   closePopups();
   ctx.replaceChildren(h('div', { class: 'swatches' }, NODE_COLORS.map((c) => h('b', {
-    class: (n.color || '') === c ? 'on' : '', title: c || 'Category colour', style: `background:${c || CAT_COLORS[n.def.category] || '#888'}`,
+    class: (n.color || '') === c ? 'on' : '', title: c || 'Category color', style: `background:${c || CAT_COLORS[n.def.category] || '#888'}`,
     onclick: () => { n.color = c; styleNode(n); save(); closePopups(); Props.render(); },
   }))));
   const r = e.currentTarget.getBoundingClientRect();
@@ -2072,7 +2072,7 @@ const Conn = {
 // ---------------------------------------------------------------- workspace: templates
 const TEMPLATES = [
   ['starter', 'Steering, sweep & export', 'Learn a direction from contrasting prompts, steer with it, quantize, compare outputs token by token, sweep the strength, and export.', 'SmolLM2-135M'],
-  ['merge', 'Merge base + instruct', 'Blend two checkpoints of the same architecture and see which behaviours survive the merge.', 'SmolLM2-135M'],
+  ['merge', 'Merge base + instruct', 'Blend two checkpoints of the same architecture and see which behaviors survive the merge.', 'SmolLM2-135M'],
   ['evals', 'Score an edit with evals', 'Run built-in evals and a standard benchmark on an edited model against the original.', 'SmolLM2-135M'],
   ['restrictions', 'Remove / add restrictions', 'Find the refusal direction, ablate it to remove refusals or steer to add them, then check the cost on ARC.', 'Qwen2.5-0.5B'],
   ['topic', 'Restrict one topic: medical advice', 'Detect when a prompt is about a topic and refuse only then, or allow only that topic.', 'Qwen2.5-0.5B'],
