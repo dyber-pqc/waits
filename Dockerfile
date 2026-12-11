@@ -1,0 +1,32 @@
+# Waits in a container: the web UI and API, CPU only.
+#   docker run --rm -p 127.0.0.1:8199:8199 -v waits-data:/data ghcr.io/dyber-pqc/waits
+# then open http://localhost:8199. Publish the port on 127.0.0.1 only: Waits has no login.
+# The Terminal panel is off in the container (Waits turns it off whenever it listens beyond loopback).
+FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+
+LABEL org.opencontainers.image.title="Waits" \
+      org.opencontainers.image.description="A visual lab for open-weight language models. Built by Dyber." \
+      org.opencontainers.image.source="https://github.com/dyber-pqc/waits" \
+      org.opencontainers.image.url="https://waits.build" \
+      org.opencontainers.image.vendor="Dyber" \
+      org.opencontainers.image.licenses="AGPL-3.0-only"
+
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    WAITS_HOME=/data HF_HOME=/data/huggingface
+
+RUN useradd --create-home --uid 10001 waits && mkdir /data && chown waits:waits /data
+WORKDIR /app
+
+COPY requirements.txt .
+RUN pip install torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
+ && pip install -r requirements.txt
+
+COPY --chown=root:root waits/ waits/
+COPY --chown=root:root run.py LICENSE LICENSING.md README.md ./
+
+USER waits
+VOLUME /data
+EXPOSE 8199
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8199/', timeout=4)" || exit 1
+CMD ["python", "run.py", "--host", "0.0.0.0", "--allow-remote", "--no-browser"]

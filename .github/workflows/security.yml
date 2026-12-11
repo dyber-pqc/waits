@@ -1,0 +1,80 @@
+# Security audit, daily and on every change:
+#  - every package the app installs or bundles, torch included, on Windows and Linux, against known CVEs
+#    and advisories (pip-audit: PyPI advisory database + OSV); any finding fails the run
+#  - Python security lint (Bandit)
+#  - on pull requests, a review of newly added dependencies
+name: Security audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "41 5 * * *"  # daily: new advisories appear without any code change
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: Known vulnerabilities (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Install everything the app and its builds use
+        run: |
+          python -m venv .venv
+          if [ "$RUNNER_OS" = Windows ]; then PY=.venv/Scripts/python; else PY=.venv/bin/python; fi
+          echo "PY=$PY" >> "$GITHUB_ENV"
+          $PY -m pip install --disable-pip-version-check torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu
+          $PY -m pip install --disable-pip-version-check -r requirements.txt pyinstaller==6.22.3 "setuptools>=84.1.0" pip-audit==2.10.1
+          if [ "$RUNNER_OS" = Windows ]; then $PY -m pip install --disable-pip-version-check pywebview==6.2.1 pillow==13.0.0; fi
+      - name: Audit
+        run: $PY .github/scripts/audit-env.py
+
+  bandit:
+    name: Python security lint (Bandit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: python -m pip install --disable-pip-version-check bandit==1.9.4
+      - name: Bandit (medium and high severity fail the run)
+        run: bandit -r waits run.py desktop.py --severity-level medium --confidence-level medium
+
+  dependency-review:
+    name: New dependencies (pull requests)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: low
+          comment-summary-in-pr: on-failure

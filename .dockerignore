@@ -1,0 +1,9 @@
+*
+!requirements.txt
+!run.py
+!LICENSE
+!LICENSING.md
+!README.md
+!waits/
+waits/__pycache__/
+waits/**/__pycache__/
