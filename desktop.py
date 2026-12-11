@@ -87,9 +87,12 @@ def _edge_fallback(url: str, data_dir: Path):
 
 
 def main():
-    from waits.paths import APP_ROOT, DATA_DIR, FROZEN
+    from waits.paths import APP_ROOT, DATA_DIR, FROZEN, MIGRATION_NOTE
 
     _setup_logging(DATA_DIR, FROZEN)
+    print(f"data folder: {DATA_DIR}")
+    if MIGRATION_NOTE:
+        print(MIGRATION_NOTE)
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     port = _free_port()

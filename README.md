@@ -22,8 +22,9 @@ powershell -ExecutionPolicy Bypass -File packaging\add-shortcut.ps1  # Start Men
 
 `Waits.exe` is self-contained: it bundles Python, PyTorch (CPU) and the UI in one folder, about 600 MB (a zip of it is smaller).
 It opens a native window (Edge WebView2), shows a splash screen while PyTorch loads, and stops its local server when you close it.
-Models still download from Hugging Face on first use. Exports, the benchmark cache and `waits.log` go to `Documents\Waits`
-(override with `WAITS_HOME`). Without WebView2 it falls back to an Edge app window.
+Models still download from Hugging Face on first use. Exports, the benchmark cache, `waits.log` and the window's saved
+workflows go to `%LOCALAPPDATA%\Waits`, which OneDrive doesn't sync (override with `WAITS_HOME`). Data from older versions
+in `Documents\Waits` is moved there on first launch; the **Show folder** button on an export opens it. Without WebView2 it falls back to an Edge app window.
 
 Run the desktop window from source with `.venv\Scripts\python desktop.py`.
 
@@ -269,7 +270,7 @@ Waits runs a local web server that only it should talk to:
 - Models load with `trust_remote_code=False`. A model id must be a Hugging Face id (`org/name`) or a local folder,
   never a network path.
 - Numeric settings are clamped to their limits on the server, so a crafted workflow file can't ask for huge jobs.
-- Exports and "Show folder" stay inside the exports folder. The GGUF converter comes only from `LLAMA_CPP_DIR`.
+- User data lives in `%LOCALAPPDATA%\Waits`, not in a synced Documents folder. Exports and "Show folder" stay inside its exports folder. The GGUF converter comes only from `LLAMA_CPP_DIR`.
 
 ## How it works
 
