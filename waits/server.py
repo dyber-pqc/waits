@@ -92,7 +92,8 @@ def api_version():
     from . import __version__
     from .paths import DATA_DIR, FROZEN
     return {"version": __version__, "mode": "desktop app" if FROZEN else "from source", "data_dir": str(DATA_DIR),
-            "built_by": "Dyber"}
+            "built_by": "Dyber", "license": "AGPL-3.0, or a commercial license from Dyber",
+            "source": "https://github.com/dyber-pqc/waits"}
 
 
 @app.get("/api/nodes")

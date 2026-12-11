@@ -19,6 +19,8 @@ if ($Shortcut) {
   $s.Save()
   Write-Host "Start Menu shortcut: $lnk"
 }
+# AGPL-3.0: the license and licensing terms ship next to the app
+Copy-Item LICENSE, LICENSING.md (Join-Path $PSScriptRoot "dist\Waits") -Force
 if ($Zip) {
   Compress-Archive -Path dist\Waits -DestinationPath dist\Waits-win64.zip -Force
   Write-Host "Zipped: dist\Waits-win64.zip"

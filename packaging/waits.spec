@@ -34,6 +34,8 @@ hiddenimports = (
 datas = [
     (os.path.join(ROOT, "waits", "static"), os.path.join("waits", "static")),
     (os.path.join(ROOT, "assets"), "assets"),
+    (os.path.join(ROOT, "LICENSE"), "."),
+    (os.path.join(ROOT, "LICENSING.md"), "."),
 ]
 datas += collect_data_files("transformers", include_py_files=False)
 datas += collect_data_files("webview")

@@ -309,6 +309,13 @@ To use an export in Ollama: `ollama create my-edit -f exports\my-edit\Modelfile`
 Weight-edit nodes target tensors with a **regex over parameter names** plus a **layer set**
 (`all`, `5`, `0-11`, `3,7,20`).
 
+## License
+
+Waits is dual-licensed: free under the **GNU AGPL-3.0** ([LICENSE](LICENSE)), or under a **commercial license**
+from Dyber for products and services that don't want the AGPL's source-sharing obligations. See
+[LICENSING.md](LICENSING.md). Models you load keep their own licenses. Contributions:
+[CONTRIBUTING.md](CONTRIBUTING.md). Security reports: [SECURITY.md](SECURITY.md).
+
 ## Security
 
 Waits runs a local web server that only it should talk to:
