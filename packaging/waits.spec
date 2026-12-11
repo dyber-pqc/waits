@@ -1,6 +1,9 @@
 # PyInstaller spec for the Waits desktop app (Built by Dyber).
-# Build with:  powershell -File build.ps1
+# Build with:  powershell -File build.ps1   (Windows)   or   ./build.sh   (Linux)
 import os
+import sys
+
+WIN = sys.platform == "win32"
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
@@ -26,9 +29,9 @@ hiddenimports = (
     collect_submodules("transformers", filter=keep)
     + collect_submodules("uvicorn")
     + collect_submodules("waits")
-    + collect_submodules("winpty")
     + collect_submodules("anthropic")
-    + ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr"]
+    + (collect_submodules("winpty") + ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr"]
+       if WIN else [])
 )
 
 datas = [
@@ -38,12 +41,14 @@ datas = [
     (os.path.join(ROOT, "LICENSING.md"), "."),
 ]
 datas += collect_data_files("transformers", include_py_files=False)
-datas += collect_data_files("webview")
-# The Terminal panel's shell: pywinpty loads conpty.dll and runs OpenConsole.exe from its own folder, and has no hook.
-import winpty  # noqa: E402
+binaries = []
+if WIN:
+    datas += collect_data_files("webview")
+    # The Terminal panel's shell: pywinpty loads conpty.dll and runs OpenConsole.exe from its own folder, no hook.
+    import winpty  # noqa: E402
 
-_WINPTY = os.path.dirname(winpty.__file__)
-binaries = [(os.path.join(_WINPTY, f), "winpty") for f in os.listdir(_WINPTY) if f.endswith((".dll", ".exe", ".pyd"))]
+    _WINPTY = os.path.dirname(winpty.__file__)
+    binaries = [(os.path.join(_WINPTY, f), "winpty") for f in os.listdir(_WINPTY) if f.endswith((".dll", ".exe", ".pyd"))]
 datas += collect_data_files("kernels")  # transformers 5 imports kernels, which reads python_depends.json at import
 for pkg in ("transformers", "tokenizers", "safetensors", "huggingface_hub", "torch", "tqdm", "regex", "requests",
             "packaging", "filelock", "numpy", "pyyaml", "accelerate", "kernels", "fastapi", "uvicorn", "starlette", "pydantic", "pywinpty", "websockets", "anthropic", "httpx", "httpcore", "anyio", "distro", "jiter", "sniffio", "docstring_parser"):
@@ -59,7 +64,8 @@ a = Analysis(
     binaries=binaries,
     hiddenimports=hiddenimports,
     excludes=["tkinter", "matplotlib", "IPython", "jupyter", "notebook", "torchvision", "torchaudio",
-              "tensorflow", "keras", "jax", "flax", "pandas", "scipy", "sklearn", "PIL.ImageQt", "PyQt5", "PySide6"],
+              "tensorflow", "keras", "jax", "flax", "pandas", "scipy", "sklearn", "PIL.ImageQt", "PyQt5", "PySide6"]
+             + ([] if WIN else ["webview", "winpty"]),
     module_collection_mode={"transformers": "pyz+py", "torch": "pyz+py"},
     noarchive=False,
 )
@@ -68,9 +74,9 @@ exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
     name="Waits",
-    icon=os.path.join(ROOT, "assets", "waits.ico"),
-    version=os.path.join(ROOT, "packaging", "version_info.txt"),
-    console=False,
+    icon=os.path.join(ROOT, "assets", "waits.ico") if WIN else None,
+    version=os.path.join(ROOT, "packaging", "version_info.txt") if WIN else None,
+    console=not WIN,  # Linux: run from a terminal, which shows the address and quits on Ctrl+C
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="Waits", upx=False)

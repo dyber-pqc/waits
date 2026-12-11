@@ -51,6 +51,8 @@ def send(ws, text):
     ws.send_text(json.dumps({"t": "i", "d": text + "\r"}))
 
 
+WIN = sys.platform == "win32"
+
 # 1) every missing piece is refused
 assert refused(protocols=None), "no token"
 assert refused(protocols=("waits", "wrong-token")), "wrong token"
@@ -63,16 +65,17 @@ print("1) shell refused without the token, with a wrong token, from another orig
 # 2) a real interactive shell: run a command, see its output, use the app's Python, resize
 with connect("/api/terminal?cols=120&rows=30") as ws:
     assert ws.accepted_subprotocol == "waits"
-    send(ws, "echo waits-$(6*7)")
+    send(ws, "echo waits-$(6*7)" if WIN else "echo waits-$((6*7))")
     read_until(ws, "waits-42")
     send(ws, "python -c \"import sys; print('venv', sys.prefix.endswith('.venv'))\"")
     read_until(ws, "venv True")
     ws.send_text(json.dumps({"t": "r", "cols": 90, "rows": 20}))
-    send(ws, "echo cols-$($Host.UI.RawUI.WindowSize.Width)")
+    send(ws, "echo cols-$($Host.UI.RawUI.WindowSize.Width)" if WIN else "echo cols-$(stty size | cut -d' ' -f2)")
     read_until(ws, "cols-90")
     send(ws, "exit")
     read_until(ws, "[shell exited]")
-print("2) PowerShell runs commands, uses the app's .venv Python, follows resizes, and reports exit", flush=True)
+print(f"2) {'PowerShell' if WIN else 'the login shell'} runs commands, uses the app's .venv Python, follows resizes, "
+      "and reports exit", flush=True)
 
 # 3) closing the panel ends its shell
 with connect() as ws:

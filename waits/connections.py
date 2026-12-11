@@ -112,9 +112,11 @@ def _save(data: dict):
     with _LOCK:
         STORE.parent.mkdir(parents=True, exist_ok=True)
         tmp = STORE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        if sys.platform != "win32":
-            os.chmod(tmp, 0o600)
+        tmp.unlink(missing_ok=True)
+        # created readable by this user only (off Windows this is the keys' only protection)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, indent=1))
         os.replace(tmp, STORE)
 
 

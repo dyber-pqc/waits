@@ -1,12 +1,16 @@
 """Waits desktop app: native window + local server in one process. Built by Dyber.
 
-Run from source:   .venv\\Scripts\\python desktop.py
-Packaged:          dist\\Waits\\Waits.exe   (see build.ps1)
+Run from source:   .venv\\Scripts\\python desktop.py      (Linux: .venv/bin/python desktop.py)
+Packaged:          dist\\Waits\\Waits.exe   (build.ps1)    Linux: dist/Waits/Waits   (build.sh)
+
+Windows uses a native window (pywebview + Edge WebView2). Elsewhere, or if that fails, Waits opens in a
+Chromium-family browser's app mode (its own window, no tabs) when one is installed, else in the default browser.
 """
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,7 +25,8 @@ TITLE = "Waits — open-weight lab · Built by Dyber"
 
 def _setup_logging(data_dir: Path, frozen: bool):
     data_dir.mkdir(parents=True, exist_ok=True)
-    if frozen or sys.stdout is None or sys.stderr is None:
+    # the Windows app has no console: log to a file. On Linux the packaged app runs from a terminal; keep its output.
+    if (frozen and sys.platform == "win32") or sys.stdout is None or sys.stderr is None:
         log = open(data_dir / "waits.log", "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stderr = log
     print(f"\n=== Waits starting {time.strftime('%Y-%m-%d %H:%M:%S')} ===")
@@ -68,22 +73,51 @@ def _start_server(port: int):
     return server
 
 
-def _edge_fallback(url: str, data_dir: Path):
-    candidates = [
-        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft/Edge/Application/msedge.exe",
-        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft/Edge/Application/msedge.exe",
-    ]
-    edge = next((c for c in candidates if c.exists()), None)
-    if edge is None:
-        import webbrowser
+def _app_browser() -> str | None:
+    """A Chromium-family browser that supports --app (a window without tabs or an address bar)."""
+    if sys.platform == "win32":
+        for base in (os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                     os.environ.get("ProgramFiles", r"C:\Program Files")):
+            edge = Path(base) / "Microsoft/Edge/Application/msedge.exe"
+            if edge.exists():
+                return str(edge)
+        return None
+    if sys.platform == "darwin":
+        for app in ("Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"):
+            exe = Path("/Applications") / f"{app}.app" / "Contents" / "MacOS" / app
+            if exe.exists():
+                return str(exe)
+        return None
+    for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge",
+                 "microsoft-edge-stable", "brave-browser"):
+        exe = shutil.which(name)
+        if exe:
+            return exe
+    return None
 
-        webbrowser.open(url)
-        print("Opened in the default browser; close this process to stop the server.")
+
+def _browser_window(url: str, data_dir: Path):
+    """Show Waits without pywebview. Returns when the window closes (or, in a plain browser, on Ctrl+C)."""
+    exe = _app_browser()
+    if exe:
+        # its own profile makes it a separate browser process, so waiting on it waits for this window
+        proc = subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={data_dir / 'browser-profile'}",
+                                 "--window-size=1600,1000", "--no-first-run", "--no-default-browser-check"])
+        print(f"Waits is open in its own window. Address: {url}", flush=True)
+        try:
+            proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+        return
+    import webbrowser
+
+    webbrowser.open(url)
+    print(f"Waits is running at {url}\nPress Ctrl+C here to quit.", flush=True)
+    try:
         while True:
             time.sleep(3600)
-    proc = subprocess.Popen([str(edge), f"--app={url}", f"--user-data-dir={data_dir / 'browser-profile'}",
-                             "--window-size=1600,1000", "--no-first-run"])
-    proc.wait()
+    except KeyboardInterrupt:
+        pass
 
 
 def main():
@@ -98,16 +132,19 @@ def main():
     port = _free_port()
     url = f"http://127.0.0.1:{port}/"
 
-    try:
-        import webview  # pywebview -> Edge WebView2 on Windows
-    except Exception:  # noqa: BLE001
-        traceback.print_exc()
-        webview = None
+    webview = None
+    if sys.platform == "win32" and not os.environ.get("WAITS_NO_WEBVIEW"):
+        try:
+            import webview  # pywebview -> Edge WebView2
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
     if webview is None or os.environ.get("WAITS_NO_WEBVIEW"):
         server = _start_server(port)
-        _edge_fallback(url, DATA_DIR)
+        _browser_window(url, DATA_DIR)
         server.should_exit = True
+        print("=== Waits closed ===")
+        _exit_soon()
         return
 
     try:
@@ -132,7 +169,7 @@ def main():
         traceback.print_exc()
         if "server" not in state:
             state["server"] = _start_server(port)
-        _edge_fallback(url, DATA_DIR)
+        _browser_window(url, DATA_DIR)
     if "server" in state:
         state["server"].should_exit = True
     print("=== Waits closed ===")

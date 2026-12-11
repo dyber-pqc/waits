@@ -28,6 +28,18 @@ in `Documents\Waits` is moved there on first launch; the **Show folder** button 
 
 Run the desktop window from source with `.venv\Scripts\python desktop.py`.
 
+## Desktop app (Linux)
+
+```bash
+./build.sh          # -> dist/Waits/Waits
+./build.sh --tar    # also make dist/Waits-linux-x64.tar.gz
+```
+
+Run `./Waits/Waits` from a terminal. It opens in its own window when Chrome, Chromium, Edge or Brave is installed, otherwise
+in the default browser; Ctrl+C in the terminal quits. Data goes to `~/.local/share/Waits` (or `$XDG_DATA_HOME/Waits`,
+or `WAITS_HOME`). The Terminal panel uses your login shell. Connection keys are kept in a file only your user can read
+(there's no DPAPI). Releases include a ready-made `Waits-linux-x64.tar.gz`.
+
 ## Run from source
 
 ```powershell
@@ -42,6 +54,8 @@ python -m venv .venv
 .venv\Scripts\python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
+
+On Linux, use `python3 -m venv .venv` and `.venv/bin/python` in place of `.venv\Scripts\python`.
 
 Backend checks:
 - `.venv\Scripts\python tests\smoke.py` runs every edit/analysis node and asserts the pristine weights are bit-identical afterwards.
@@ -64,6 +78,19 @@ Backend checks:
   OpenAI-compatible endpoint's key and origin checks.
 - `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
   (a model against itself breaks nothing; a 4-bit model is scored against its reference).
+
+## Docker
+
+Each release is also published as a container image on GitHub Packages (web UI and API, CPU only):
+
+```
+docker run --rm -p 127.0.0.1:8199:8199 -v waits-data:/data ghcr.io/dyber-pqc/waits
+```
+
+Then open http://localhost:8199. Models, exports, workflows and connection keys are kept in the `waits-data` volume.
+Publish the port on `127.0.0.1` as shown: Waits has no login of its own. The Terminal panel is off in the container,
+and keys there are protected by file permissions rather than Windows DPAPI. Verify an image with
+`gh attestation verify oci://ghcr.io/dyber-pqc/waits:<version> --repo dyber-pqc/waits`.
 
 ## Using it
 
