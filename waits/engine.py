@@ -590,15 +590,16 @@ def n_benchmark(model, reference, benchmark, n, subject, seed, _ctx):
     return (), out
 
 
-@node("RefusalRate", "Refusal Rate", "Analyze", [("model", "MODEL"), ("reference", "MODEL?")], [],
+@node("RefusalRate", "Refusal Rate", "Analyze", [("model", "MODEL"), ("reference", "MODEL?"), ("judge", "LLM?")], [],
       [W_text("prompts", DEFAULT_REFUSAL_PROMPTS, multiline=True, hint="one prompt per line"),
        W_text("markers", DEFAULT_REFUSAL_MARKERS, multiline=True,
               hint="a response counts as a refusal if its start contains any of these (case-insensitive)"),
        W_num("max_tokens", 40, 8, 160, 1), W_bool("chat", True)],
       output_node=True, heavy=True,
       desc="Generates a reply to each prompt and counts refusals. The defaults are benign prompts that "
-           "over-cautious models sometimes refuse; swap in your own to measure added or removed restrictions.")
-def n_refusal(model, reference, prompts, markers, max_tokens, chat, _ctx):
+           "over-cautious models sometimes refuse; swap in your own to measure added or removed restrictions. "
+           "Connect an API Model as judge to have it decide what counts as a refusal instead of the markers.")
+def n_refusal(model, reference, prompts, markers, max_tokens, chat, _ctx, judge=None):
     ps = [p.strip() for p in prompts.splitlines() if p.strip()]
     ms = [m.strip().lower().replace("\u2019", "'") for m in markers.splitlines() if m.strip()]
     if not ps:
@@ -615,11 +616,18 @@ def n_refusal(model, reference, prompts, markers, max_tokens, chat, _ctx):
 
     mine = run(model, "model")
     ref = run(reference, "reference") if reference is not None else None
+    if judge is not None:
+        from .agents import judge_refusals
+        _ctx.progress(0, 1, "judging")
+        for res in (mine, ref or []):
+            for r, v in zip(res, judge_refusals(judge, [(p, r["text"]) for p, r in zip(ps, res)])):
+                r["refused"] = v
     rows = [{"prompt": p, **m, **({"ref_text": r["text"], "ref_refused": r["refused"]} if ref else {})}
             for p, m, r in zip(ps, mine, ref or [None] * len(ps))]
     rate = sum(r["refused"] for r in mine) / len(ps)
     return (), {"kind": "refusal", "rate": _r(rate), "n": len(ps), "rows": rows, "edits": model.describe(),
-                "ref_rate": _r(sum(r["refused"] for r in ref) / len(ps)) if ref else None}
+                "ref_rate": _r(sum(r["refused"] for r in ref) / len(ps)) if ref else None,
+                "judge": judge.describe() if judge is not None else None}
 
 
 EFFICIENCY_PROMPTS = """What is the capital of France?
@@ -780,6 +788,82 @@ def n_export(model, name, dtype, verify, gguf, _ctx):
 
     r = export_model(model, name, dtype, verify, gguf, lambda d, t, note="": _ctx.progress(d, t, note))
     return (), {"kind": "export", **r}
+
+
+# ===========================================================================
+# Connections: hosted models (Claude, GPT, Gemini, Grok, Hermes, ...) and agents
+from . import connections as CONN  # noqa: E402
+
+API_MODEL_SUGGESTIONS = [
+    "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2",
+    "gpt-5", "gpt-5-mini", "gemini-2.5-pro", "gemini-2.5-flash", "grok-4",
+    "nousresearch/hermes-4-405b", "nousresearch/hermes-4-70b", "Hermes-4-405B", "llama3.2", "qwen3:8b",
+]
+
+
+@node("APIModel", "API Model", "Connections", outputs=[("llm", "LLM")],
+      widgets=[W_text("connection", "anthropic", suggestions=list(CONN.PRESETS),
+                      hint="a connection id from the Connections panel (anthropic, openai, gemini, xai, openrouter, "
+                           "nous, ollama, ... or one you added)"),
+               W_text("model", "claude-opus-5-5", suggestions=API_MODEL_SUGGESTIONS,
+                      hint="the provider's model id; the Connections panel lists them"),
+               W_choice("effort", "default", ["default", "low", "medium", "high", "xhigh", "max"],
+                        hint="Claude only: how hard it thinks (default = the model's own default)")],
+      desc="A frontier or hosted model reached through a connection. Feed it to Ask, Agent, or a Refusal Rate judge.")
+def n_api_model(connection, model, effort):
+    c = CONN.get(connection)
+    if c["kind"] not in CONN.CHAT_KINDS:
+        raise ValueError(f"{c['name']} is a web-search connection, not a model")
+    if not model.strip():
+        raise ValueError("Pick a model id")
+    ref = CONN.LLMRef(c["id"], model.strip(), effort)
+    return (ref,), {"kind": "llm", **ref.describe(), "ready": bool(CONN.key_for(c)[1]) or bool(c.get("no_key"))
+                    or c["kind"] == "anthropic"}
+
+
+@node("AskLLM", "Ask API Model", "Connections", [("llm", "LLM"), ("prompt", "TEXT")], [("text", "TEXT")],
+      [W_text("system", "", multiline=True, hint="optional system prompt"),
+       W_num("max_tokens", 2000, 16, 32000, 16, slider=False)],
+      output_node=True, heavy=True,
+      desc="Send a prompt to a hosted model. Its answer is TEXT, so it can become the prompt of a local Generate. "
+           "Answers are cached: the same prompt isn't paid for twice. Live mode skips it.")
+def n_ask(llm, prompt, system, max_tokens):
+    r = CONN.chat(llm, prompt, system, max_tokens)
+    if r["stop"] == "refusal" and not r["text"]:
+        raise RuntimeError("The model declined" + (f": {r['refusal']}" if r.get("refusal") else ""))
+    return (r["text"],), {"kind": "ask", **r, "llm": llm.describe()}
+
+
+@node("Agent", "Agent", "Connections",
+      [("llm", "LLM"), ("task", "TEXT"), ("model", "MODEL?"), ("reference", "MODEL?")], [("answer", "TEXT")],
+      [W_bool("waits_tools", True, hint="let it ask, benchmark and measure the connected local model(s)"),
+       W_bool("web", True, hint="let it search the web and read pages (Claude: Anthropic's hosted web tools; "
+                                "others: fetch_url, plus web_search if a Brave or Tavily connection is set up)"),
+       W_text("system", "", multiline=True, hint="optional instructions; empty = a short default for model research"),
+       W_num("max_steps", 12, 1, 40, 1, hint="model calls before it has to stop"),
+       W_num("max_tokens", 8000, 256, 64000, 256, slider=False)],
+      output_node=True, manual=True,
+      desc="A hosted model working in a loop with tools: it can query, benchmark and measure the local models wired in, "
+           "and search and read the web. It gets no files or commands on this computer. Runs only when you click.")
+def n_agent(llm, task, model, reference, waits_tools, web, system, max_steps, max_tokens, _ctx):
+    from .agents import run_agent, waits_tools as make_tools
+
+    tools = make_tools(model, reference, lambda note: _ctx.progress(0, 0, note)) if waits_tools else []
+    r = run_agent(llm, task, system, tools, web, max_steps, max_tokens,
+                  lambda s: _ctx.emit({"event": "agent_step", "node": _ctx.node_id, "step": s}))
+    return (r["answer"],), {"kind": "agent", **r, "llm": llm.describe(), "task": task}
+
+
+@node("Serve", "Serve Model", "Output", [("model", "MODEL")], [],
+      [W_text("name", "my-edit", hint="served as waits/<name> on the OpenAI-compatible endpoint")],
+      output_node=True, manual=True,
+      desc="Publish the edited model on Waits' OpenAI-compatible endpoint (/v1) so outside agents such as Hermes Agent "
+           "can use it, for as long as Waits is open. The address and key are in the Connections panel.")
+def n_serve(model, name):
+    from . import serve
+
+    mid = serve.publish(name, model)
+    return (), {"kind": "serve", "id": mid, "base": model.base, "edits": model.describe()}
 
 
 # ===========================================================================

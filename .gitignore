@@ -11,3 +11,6 @@ dist/
 webview/
 browser-profile/
 cache/
+# API keys for connections (encrypted) and the serve key: never commit
+connections.json
+connections.tmp

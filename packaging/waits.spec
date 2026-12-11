@@ -27,6 +27,7 @@ hiddenimports = (
     + collect_submodules("uvicorn")
     + collect_submodules("waits")
     + collect_submodules("winpty")
+    + collect_submodules("anthropic")
     + ["webview.platforms.edgechromium", "webview.platforms.winforms", "clr"]
 )
 
@@ -43,7 +44,7 @@ _WINPTY = os.path.dirname(winpty.__file__)
 binaries = [(os.path.join(_WINPTY, f), "winpty") for f in os.listdir(_WINPTY) if f.endswith((".dll", ".exe", ".pyd"))]
 datas += collect_data_files("kernels")  # transformers 5 imports kernels, which reads python_depends.json at import
 for pkg in ("transformers", "tokenizers", "safetensors", "huggingface_hub", "torch", "tqdm", "regex", "requests",
-            "packaging", "filelock", "numpy", "pyyaml", "accelerate", "kernels", "fastapi", "uvicorn", "starlette", "pydantic", "pywinpty", "websockets"):
+            "packaging", "filelock", "numpy", "pyyaml", "accelerate", "kernels", "fastapi", "uvicorn", "starlette", "pydantic", "pywinpty", "websockets", "anthropic", "httpx", "httpcore", "anyio", "distro", "jiter", "sniffio", "docstring_parser"):
     try:
         datas += copy_metadata(pkg)
     except Exception:

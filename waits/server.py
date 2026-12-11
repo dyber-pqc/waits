@@ -12,11 +12,13 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import analysis as A
+from . import connections as CONN
+from . import serve as SERVE
 from . import terminal
 from .cancel import CANCEL
 from .engine import diff_map, nodes_public, run_graph
@@ -37,6 +39,15 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 
 
+_SERVE_KEY: list[str] = []
+
+
+def _serve_key() -> str:
+    if not _SERVE_KEY:
+        _SERVE_KEY.append(CONN.serve_key())
+    return _SERVE_KEY[0]
+
+
 def _hostname(value: str) -> str | None:
     try:
         return urlsplit(value if "//" in value else "//" + value).hostname
@@ -54,6 +65,13 @@ async def guard(request: Request, call_next):
     if request.url.path.startswith("/api/") and not secrets.compare_digest(
             request.headers.get("x-waits-token", ""), TOKEN):
         return PlainTextResponse("Missing or wrong token: reload the Waits window", 403)
+    if request.url.path.startswith("/v1/"):
+        # the OpenAI-compatible endpoint for outside agents: its own key, as a Bearer token
+        auth = request.headers.get("authorization", "")
+        given = auth[7:].strip() if auth.lower().startswith("bearer ") else request.headers.get("x-api-key", "")
+        if not secrets.compare_digest(given.encode(), _serve_key().encode()):
+            return JSONResponse({"error": {"message": "Missing or wrong API key: copy the serve key from Waits' "
+                                           "Connections panel", "type": "invalid_api_key"}}, 401)
     resp = await call_next(request)
     resp.headers["Content-Security-Policy"] = CSP
     resp.headers["X-Content-Type-Options"] = "nosniff"
@@ -267,3 +285,86 @@ def api_tensor(req: TensorReq):
         t = p.detach().float().cpu().clone()
     return {"name": req.name, "shape": list(t.shape), "stats": A.tensor_stats(t),
             "view": A.tensor_view(t, req.magnitude, 128, 256), "hist": A.histogram([t])}
+
+
+# ------------------------------------------------------------------ connections (keys never go back to the page)
+class ConnReq(BaseModel):
+    id: str | None = None
+    name: str = ""
+    kind: str = "openai"
+    base_url: str = ""
+    key: str | None = None  # None keeps the saved key, "" removes it
+
+
+def _serve_info(request: Request) -> dict:
+    port = request.url.port or 8199
+    return {"base_url": f"http://127.0.0.1:{port}/v1", "key": _serve_key(), "served": SERVE.served()}
+
+
+@app.get("/api/connections")
+def api_connections(request: Request):
+    return {"connections": CONN.list_all(), "serve": _serve_info(request)}
+
+
+@app.post("/api/connections")
+def api_connection_save(req: ConnReq):
+    try:
+        cid = CONN.save(req.id or None, req.name, req.kind, req.base_url, req.key)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"id": cid, "connections": CONN.list_all()}
+
+
+@app.delete("/api/connections/{conn_id}")
+def api_connection_delete(conn_id: str):
+    CONN.remove(conn_id)
+    return {"connections": CONN.list_all()}
+
+
+@app.post("/api/connections/{conn_id}/test")
+def api_connection_test(conn_id: str):
+    try:
+        models = CONN.list_models(conn_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from None
+    except Exception as e:  # noqa: BLE001  (shown to the user as the test result)
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"[:600]}
+    return {"ok": True, "models": models[:400]}
+
+
+@app.post("/api/serve/rotate")
+def api_serve_rotate(request: Request):
+    _SERVE_KEY[:] = [CONN.serve_key(rotate=True)]
+    return _serve_info(request)
+
+
+# ------------------------------------------------------------------ OpenAI-compatible endpoint for outside agents
+def _oai_error(status: int, msg: str, kind: str = "invalid_request_error"):
+    return JSONResponse({"error": {"message": msg, "type": kind}}, status)
+
+
+@app.get("/v1/models")
+def v1_models():
+    ids = [m["id"] for m in SERVE.served()] + SERVE.downloaded()
+    return {"object": "list", "data": [{"id": i, "object": "model", "created": 0, "owned_by": "waits"} for i in ids]}
+
+
+@app.post("/v1/chat/completions")
+async def v1_chat(request: Request):
+    try:
+        req = await request.json()
+    except ValueError:
+        return _oai_error(400, "Body must be JSON")
+    if not isinstance(req, dict):
+        return _oai_error(400, "Body must be a JSON object")
+    try:
+        resp = await asyncio.to_thread(SERVE.complete, req)
+    except KeyError as e:
+        return _oai_error(404, str(e).strip("'\""), "model_not_found")
+    except (ValueError, TypeError) as e:
+        return _oai_error(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        return _oai_error(500, f"{type(e).__name__}: {e}", "server_error")
+    if req.get("stream"):
+        return StreamingResponse(SERVE.stream_chunks(resp), media_type="text/event-stream")
+    return resp

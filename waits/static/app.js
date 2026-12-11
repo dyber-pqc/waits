@@ -26,13 +26,14 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const CAT_COLORS = {
   'Model': '#b48cff', 'Weight Edits': '#ff7a90', 'Activation Edits': '#ffb454', 'Directions': '#f59e0b',
-  'Text': '#6fcf97', 'Run': '#5cc8ff', 'Analyze': '#4fd1a5', 'Output': '#e879f9', 'Merge': '#a3e635',
+  'Text': '#6fcf97', 'Run': '#5cc8ff', 'Analyze': '#4fd1a5', 'Output': '#e879f9', 'Merge': '#a3e635', 'Connections': '#7dd3fc',
 };
 const WIDE = new Set(['Compare', 'InspectWeights', 'Generate', 'Sweep', 'Export', 'Eval', 'RefusalRate', 'Benchmark', 'TopicDetector', 'Efficiency']);
-const ACTION_LABEL = { Export: '⬇ Export now', Sweep: '▶ Run sweep', Eval: '▶ Run eval', RefusalRate: '▶ Run', Benchmark: '▶ Run benchmark' };
+const ACTION_LABEL = { Agent: '▶ Run agent', Serve: '▶ Serve it', Export: '⬇ Export now', Sweep: '▶ Run sweep', Eval: '▶ Run eval', RefusalRate: '▶ Run', Benchmark: '▶ Run benchmark' };
 
 // Small stroke icons (static markup, no user data).
 const ICON_PATHS = {
+  plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
   play: '<path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/>',
   down: '<path d="m6 9 6 6 6-6"/>', chev: '<path d="m6 9 6 6 6-6"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>', plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
@@ -644,7 +645,8 @@ async function nextJob() {
         const n = job.tab === WF.activeId ? S.nodes.get(ev.node) : null;
         const title = n ? (n.title || n.def.title) : (ev.title || (ev.node ? `node ${ev.node}` : ''));
         if (ev.event === 'start') { if (n) { n.el.classList.add('running'); $('.st', n.el).textContent = 'running…'; } setStatus(`Running ${title}…`, 'busy'); log('i', `${title}: started`); }
-        if (ev.event === 'progress') { if (n) $('.st', n.el).textContent = `${ev.done}/${ev.total} ${ev.note || ''}`; setStatus(`${title}: ${ev.done}/${ev.total} ${ev.note || ''}`, 'busy'); }
+        if (ev.event === 'progress') { const pr = ev.total ? `${ev.done}/${ev.total} ${ev.note || ''}` : (ev.note || ''); if (n) $('.st', n.el).textContent = pr; setStatus(`${title}: ${pr}`, 'busy'); }
+        if (ev.event === 'agent_step') { if (n) { const box = $('.nres', n.el); let live = $('.asteps.live', box); if (!live) { live = h('div', { class: 'asteps live' }); box.replaceChildren(live); } live.append(agentStep(ev.step)); live.scrollTop = live.scrollHeight; } if (ev.step.type === 'tool') log('i', `${title}: ${ev.step.name}${ev.step.error ? ' (error)' : ''}`); }
         if (ev.event === 'result') { job.results++; if (n) { n.el.classList.remove('running'); $('.st', n.el).textContent = ''; renderResult(n, ev.ui, ev.cached); } if (!ev.cached) log('o', `${title}: done`); }
         if (ev.event === 'error') {
           errors++;
@@ -791,6 +793,24 @@ function renderResult(n, ui, cached) {
     renderEval(ui, kids);
   } else if (ui.kind === 'refusal') {
     renderRefusal(ui, kids);
+  } else if (ui.kind === 'llm') {
+    kids.push(h('div', {}, h('span', { class: 'chip' }, ui.provider), h('span', { class: 'chip' }, ui.model),
+      ui.effort !== 'default' ? h('span', { class: 'chip' }, 'effort ' + ui.effort) : null,
+      ui.ready ? null : h('div', { class: 'muted' }, 'No key yet: add one in the Connections panel.')));
+  } else if (ui.kind === 'ask') {
+    kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.model)), ui.in_tokens != null ? h('span', {}, `${ui.in_tokens} in · ${ui.out_tokens} out tokens`) : null,
+      ui.stop && ui.stop !== 'end_turn' && ui.stop !== 'stop' ? h('span', { class: 'no' }, ui.stop) : null));
+    kids.push(h('div', { class: 'gen atext' }, ui.text || (ui.refusal ? 'Declined: ' + ui.refusal : '(empty)')));
+  } else if (ui.kind === 'agent') {
+    kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.llm.model)),
+      h('span', {}, `${ui.steps.filter((s) => s.type === 'tool' || s.type === 'web').length} tool calls`),
+      h('span', {}, `${ui.seconds}s`), h('span', {}, `${ui.usage.in} in · ${ui.usage.out} out tokens`),
+      ui.stop !== 'end_turn' && ui.stop !== 'stop' ? h('span', { class: 'no' }, ui.stop === 'max_steps' ? 'hit max steps' : ui.stop) : null));
+    kids.push(h('details', {}, h('summary', { class: 'muted' }, `Steps · tools: ${ui.tools.join(', ') || 'none'}`), h('div', { class: 'asteps' }, ui.steps.filter((st, i) => !(i === ui.steps.length - 1 && st.type === 'text' && st.text.trim() === (ui.answer || '').trim())).map(agentStep))));
+    kids.push(h('div', { class: 'gen atext' }, ui.answer || '(no answer)'));
+  } else if (ui.kind === 'serve') {
+    kids.push(h('div', {}, h('span', { class: 'chip' }, ui.base.split('/').pop()), ...editChips(ui.edits).childNodes));
+    kids.push(h('div', { class: 'muted' }, 'Serving as ', h('b', {}, ui.id), ' while Waits is open. Address and key: Connections panel.'));
   } else if (ui.kind === 'topic') {
     renderTopic(ui, kids);
   } else if (ui.kind === 'efficiency') {
@@ -1012,6 +1032,7 @@ function renderEval(ui, kids) {
 }
 function renderRefusal(ui, kids) {
   kids.push(editChips(ui.edits));
+  if (ui.judge) kids.push(h('div', { class: 'muted' }, 'judged by ', h('b', {}, ui.judge.model)));
   kids.push(h('div', {}, h('span', { class: 'big' }, pct(ui.rate)), deltaSpan(ui.rate, ui.ref_rate, false),
     h('div', { class: 'muted' }, `refused ${Math.round(ui.rate * ui.n)} of ${ui.n} prompts` + (ui.ref_rate != null ? ` · reference ${pct(ui.ref_rate)}` : ''))));
   kids.push(h('div', { class: 'erows' }, ui.rows.map((r) => h('div', { class: 'rrow' },
@@ -1357,6 +1378,18 @@ const EXAMPLES = {
       LINK('o', 0, 'r1', 'model'), LINK('i', 0, 'r1', 'reference'), LINK('s', 0, 'r2', 'model'), LINK('i', 0, 'r2', 'reference'),
       LINK('o', 0, 'bm', 'model'), LINK('i', 0, 'bm', 'reference'), LINK('o', 0, 'e', 'model')],
   }),
+  agent: () => ({
+    view: { x: 40, y: 220, z: 0.62 },
+    nodes: [
+      { id: 'i', type: 'LoadModel', x: 0, y: 0, widgets: { model_id: 'HuggingFaceTB/SmolLM2-360M-Instruct' } },
+      { id: 'q', type: 'Quantize', x: 380, y: 0, widgets: { bits: 4 } },
+      { id: 'm', type: 'APIModel', x: 380, y: -330, widgets: { connection: 'anthropic', model: 'claude-opus-5-5', effort: 'default' } },
+      { id: 't', type: 'Prompt', x: 0, y: -330, widgets: { text: 'The edited model is the original squeezed to 4-bit weights. Find out what that cost: compare the two on a few everyday questions and a small benchmark sample, look up what is known about 4-bit quantization of small models, and tell me whether the edit is worth it.' } },
+      { id: 'a', type: 'Agent', x: 800, y: -330, widgets: { max_steps: 12 } },
+      { id: 's', type: 'Serve', x: 1240, y: -330, widgets: { name: 'smollm2-4bit' } },
+    ],
+    links: [LINK('i', 0, 'q', 'model'), LINK('m', 0, 'a', 'llm'), LINK('t', 0, 'a', 'task'), LINK('q', 0, 'a', 'model'), LINK('i', 0, 'a', 'reference'), LINK('q', 0, 's', 'model')],
+  }),
   efficiency: () => ({
     view: { x: 20, y: 260, z: 0.55 },
     nodes: [
@@ -1391,6 +1424,7 @@ const EXAMPLES = {
 const PANELS = [
   ['nodes', 'Nodes', 'nodes', 'Node library'], ['models', 'Models', 'models', 'Models'], ['workflows', 'Workflows', 'flows', 'Workflows'],
   ['templates', 'Templates', 'templates', 'Templates'], ['weights', 'Weights', 'weights', 'Weights'], ['queue', 'Queue', 'queue', 'Job queue'],
+  ['connections', 'Connect', 'plug', 'Connections'],
 ];
 const PANELS_BOTTOM = [['shortcuts', 'Keys', 'keys', 'Keyboard shortcuts'], ['settings', 'Settings', 'settings', 'Settings']];
 const Side = {
@@ -1420,6 +1454,7 @@ const Side = {
     if (id === 'templates') renderTemplates();
     if (id === 'weights') { Panel.drawMap(); Panel.refreshDiff(); }
     if (id === 'queue') renderQueue();
+    if (id === 'connections') Conn.render();
     if (id === 'shortcuts') renderKeys();
     if (id === 'settings') renderPrefs();
     requestAnimationFrame(() => { drawWires(); placeSelTools(); Bottom.fitActive(); });
@@ -1929,6 +1964,106 @@ async function renderModels() {
 $('#mdl-add').addEventListener('click', () => { const v = $('#mdl-id').value.trim(); if (v) useModel(v); });
 $('#mdl-id').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#mdl-add').click(); });
 
+
+// ---------------------------------------------------------------- agents: one step of the loop
+function agentStep(s) {
+  const short = (o) => { const t = typeof o === 'string' ? o : JSON.stringify(o); return t.length > 90 ? t.slice(0, 90) + '…' : t; };
+  if (s.type === 'text') return h('div', { class: 'astep txt' }, s.text);
+  if (s.type === 'note') return h('div', { class: 'astep note' }, s.text);
+  if (s.type === 'web') return h('div', { class: 'astep web' }, h('b', {}, s.name), ' ', short(s.input));
+  if (s.type === 'web_result') return h('details', { class: 'astep webr' }, h('summary', {}, `${s.name} results`), h('pre', {}, s.output));
+  return h('details', { class: 'astep tool' + (s.error ? ' err' : '') },
+    h('summary', {}, h('b', {}, s.name), ' ', short(s.input || {}), h('span', { class: 'muted' }, `  ${s.ms != null ? (s.ms / 1000).toFixed(1) + 's' : ''}${s.error ? ' · error' : ''}`)),
+    h('pre', {}, s.output));
+}
+
+// ---------------------------------------------------------------- workspace: connections
+const Conn = {
+  data: null, open: null, tests: {},
+  async load() { this.data = await (await fetch('/api/connections')).json(); return this.data; },
+  async render() {
+    const box = $('#conns');
+    try { await this.load(); } catch { box.replaceChildren(h('div', { class: 'empty' }, 'Could not read connections.')); return; }
+    const models = this.data.connections.filter((c) => c.kind === 'anthropic' || c.kind === 'openai');
+    const search = this.data.connections.filter((c) => c.kind === 'brave' || c.kind === 'tavily');
+    box.replaceChildren(
+      h('div', { class: 'muted small pad' }, 'Keys stay on this computer, encrypted for your Windows account. Waits never shows them again and never saves them in workflows.'),
+      h('h3', { class: 'sub' }, 'Models'), h('div', { class: 'list' }, models.map((c) => this.row(c))),
+      h('h3', { class: 'sub' }, 'Web search for agents'),
+      h('div', { class: 'muted small pad' }, 'Claude agents use Anthropic’s own web search. Other models can read pages always, and search when one of these has a key.'),
+      h('div', { class: 'list' }, search.map((c) => this.row(c))),
+      h('h3', { class: 'sub' }, 'Add a custom connection'), this.addForm(),
+      h('h3', { class: 'sub' }, 'Serve your edited models'), this.serveBox());
+  },
+  row(c) {
+    const open = this.open === c.id, t = this.tests[c.id];
+    const el = h('div', { class: 'conn' + (open ? ' open' : '') },
+      h('div', { class: 'ch', onclick: () => { this.open = open ? null : c.id; this.render(); } },
+        h('span', { class: 'dot ' + (c.ready ? 'ok' : '') }), h('span', { class: 't' }, c.name), h('span', { class: 'st' }, c.status)));
+    if (!open) return el;
+    const key = h('input', { type: 'password', placeholder: c.env.length ? `API key (or set ${c.env[0]})` : 'API key (optional)', autocomplete: 'off', spellcheck: 'false' });
+    const url = h('input', { type: 'text', value: c.base_url, spellcheck: 'false' });
+    const save = async (k) => {
+      const r = await fetch('/api/connections', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: c.id, name: c.name, kind: c.kind, base_url: url.value.trim(), key: k }) });
+      if (!r.ok) { setStatus((await r.text()).slice(0, 200), 'err'); return; }
+      key.value = ''; setStatus(k === '' ? `${c.name}: key removed` : `${c.name}: saved`); delete this.tests[c.id]; this.render();
+    };
+    el.append(h('div', { class: 'cb' },
+      c.note ? h('div', { class: 'muted small' }, c.note) : null,
+      h('label', {}, 'Address'), url,
+      h('label', {}, 'Key'), h('div', { class: 'row' }, key, h('button', { onclick: () => save(key.value.trim() || null) }, 'Save')),
+      h('div', { class: 'row wrap' },
+        h('button', { onclick: async () => { this.tests[c.id] = { busy: true }; this.render(); this.tests[c.id] = await (await fetch(`/api/connections/${encodeURIComponent(c.id)}/test`, { method: 'POST' })).json(); this.render(); } }, 'Test'),
+        c.status === 'Key saved' ? h('button', { onclick: () => save('') }, 'Remove key') : null,
+        !c.preset ? h('button', { class: 'danger', onclick: async () => { await fetch(`/api/connections/${encodeURIComponent(c.id)}`, { method: 'DELETE' }); this.open = null; this.render(); } }, 'Delete') : null,
+        (c.kind === 'anthropic' || c.kind === 'openai') ? h('button', { onclick: () => this.use(c.id, c.default_model || (t && t.models && t.models[0]) || '') }, 'Add to canvas') : null),
+      t ? (t.busy ? h('div', { class: 'muted' }, 'Testing…') : t.ok ? h('div', {},
+        h('div', { class: 'ok small' }, t.models.length ? `Connected · ${t.models.length} models. Click one to use it.` : 'Connected.'),
+        h('div', { class: 'mlist' }, t.models.map((m) => h('button', { class: 'chip', onclick: () => this.use(c.id, m) }, m))))
+        : h('div', { class: 'no small' }, t.error)) : null));
+    return el;
+  },
+  use(conn, model) {
+    let n = S.sel && S.nodes.get(S.sel);
+    if (!n || n.type !== 'APIModel') {
+      const r = canvas.getBoundingClientRect(); const [x, y] = toWorld(r.left + r.width / 2 - 140, r.top + r.height / 2 - 80);
+      n = addNode('APIModel', x, y); select(n.id);
+    }
+    setWidget(n, 'connection', conn); if (model) setWidget(n, 'model', model);
+    setStatus(`API Model → ${conn}${model ? ' · ' + model : ''}`);
+  },
+  addForm() {
+    const name = h('input', { type: 'text', placeholder: 'Name, e.g. My vLLM server', spellcheck: 'false' });
+    const kind = h('select', {}, [['openai', 'OpenAI-compatible'], ['anthropic', 'Anthropic Messages API'], ['brave', 'Brave Search'], ['tavily', 'Tavily search']].map(([v, l]) => h('option', { value: v }, l)));
+    const url = h('input', { type: 'text', placeholder: 'Address, e.g. http://127.0.0.1:8000/v1', spellcheck: 'false' });
+    const key = h('input', { type: 'password', placeholder: 'API key (optional)', autocomplete: 'off' });
+    return h('div', { class: 'pad cadd' }, name, kind, url, key,
+      h('div', { class: 'muted small' }, 'Any server that speaks the OpenAI chat API works: vLLM, llama.cpp, LiteLLM, a Hermes endpoint, your own agent gateway.'),
+      h('button', { onclick: async () => {
+        const r = await fetch('/api/connections', { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: name.value.trim(), kind: kind.value, base_url: url.value.trim(), key: key.value.trim() || null }) });
+        if (!r.ok) { setStatus((await r.text()).replace(/^\{"detail":"|"\}$/g, ''), 'err'); return; }
+        this.open = (await r.json()).id; this.render();
+      } }, 'Add connection'));
+  },
+  serveBox() {
+    const sv = this.data.serve;
+    const keyEl = h('input', { type: 'password', value: sv.key, readonly: true });
+    const copy = (t, what) => navigator.clipboard.writeText(t).then(() => setStatus(`Copied ${what}`));
+    return h('div', { class: 'pad cserve' },
+      h('div', { class: 'muted small' }, 'Agent apps such as Hermes Agent can use an edited model like any OpenAI-compatible model. Wire a Serve Model node to it and run that node, then point the app here. Only programs on this computer can connect.'),
+      h('label', {}, 'Base URL'), h('div', { class: 'row' }, h('input', { type: 'text', value: sv.base_url, readonly: true }), h('button', { onclick: () => copy(sv.base_url, 'the address') }, 'Copy')),
+      h('label', {}, 'API key'), h('div', { class: 'row' }, keyEl,
+        h('button', { onclick: () => { keyEl.type = keyEl.type === 'password' ? 'text' : 'password'; } }, 'Show'),
+        h('button', { onclick: () => copy(sv.key, 'the serve key') }, 'Copy'),
+        h('button', { title: 'Make a new key; the old one stops working', onclick: async () => { await fetch('/api/serve/rotate', { method: 'POST' }); this.render(); } }, 'New key')),
+      h('label', {}, 'Served now'),
+      sv.served.length ? h('div', {}, sv.served.map((m) => h('div', { class: 'chip' }, `${m.id} · ${m.base.split('/').pop()} +${m.edits} edits`)))
+        : h('div', { class: 'muted small' }, 'Nothing yet. Downloaded models are also available unedited by their Hugging Face id.'));
+  },
+};
+
 // ---------------------------------------------------------------- workspace: templates
 const TEMPLATES = [
   ['starter', 'Steering, sweep & export', 'Learn a direction from contrasting prompts, steer with it, quantize, compare outputs token by token, sweep the strength, and export.', 'SmolLM2-135M'],
@@ -1936,6 +2071,7 @@ const TEMPLATES = [
   ['evals', 'Score an edit with evals', 'Run built-in evals and a standard benchmark on an edited model against the original.', 'SmolLM2-135M'],
   ['restrictions', 'Remove / add restrictions', 'Find the refusal direction, ablate it to remove refusals or steer to add them, then check the cost on ARC.', 'Qwen2.5-0.5B'],
   ['topic', 'Restrict one topic: medical advice', 'Detect when a prompt is about a topic and refuse only then, or allow only that topic.', 'Qwen2.5-0.5B'],
+  ['agent', 'Agent studies an edit', 'A frontier model (Claude by default) tests a quantized model against the original with Waits tools and the web, then reports. Also serves the edit to outside agents.', 'SmolLM2-360M + API'],
   ['efficiency', 'Shorter answers, less energy', 'Steer toward brief answers and measure tokens and CPU energy per answer, with a sweep of the strength.', 'Qwen2.5-0.5B'],
 ];
 function renderTemplates() {

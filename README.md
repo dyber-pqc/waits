@@ -59,6 +59,9 @@ Backend checks:
   model-id validation, server-side limits and that Stop ends a long generation within seconds.
 - `.venv\Scripts\python -u tests\test_terminal.py` checks that the terminal refuses connections without the token or
   from another site, runs PowerShell with the app's Python, follows resizes, and ends its shell when closed.
+- `.venv\Scripts\python -u tests\test_connections.py` runs the connections and agents against mock providers (no keys,
+  no cost): key storage, the Claude and OpenAI-compatible tool loops, refusals, the judge, the web-fetch guard and the
+  OpenAI-compatible endpoint's key and origin checks.
 - `.venv\Scripts\python tests\test_benchmarks.py` loads MMLU, HellaSwag and ARC samples and checks the Benchmark node
   (a model against itself breaks nothing; a 4-bit model is scored against its reference).
 
@@ -79,7 +82,8 @@ Backend checks:
   returns, and its colour, title and bypass. Double-click a title to rename the node.
 - **Ctrl+D** duplicates a node *with its inputs*: the quickest way to make an A/B variant.
 - **Left rail**: Nodes (the full library with descriptions; drag onto the canvas), Models (downloaded and suggested models),
-  Workflows (saved), Templates, Weights, Queue (run history), Terminal, Keys (every shortcut) and Settings
+  Workflows (saved), Templates, Weights, Queue (run history), Connect (hosted models and API keys), Terminal,
+  Keys (every shortcut) and Settings
   (link style, snap to grid, minimap, descriptions on nodes).
 - **Terminal** (Ctrl+`): a panel under the canvas with the **Logs** (runs, results, errors) and real terminals.
   Each terminal is a PowerShell on your computer in a Windows pseudo-console, so prompts, colours, Ctrl+C and
@@ -101,7 +105,8 @@ Backend checks:
 | Activation edits | Skip Layers · Steer |
 | Directions | Contrast Direction (mean-diff of residuals between two prompt sets) |
 | Run / Analyze | Prompt · Generate (confidence-shaded tokens, top-5 on hover) · Compare A/B (per-token KL, agreement, first divergence) · Perplexity (with delta vs last run) · Inspect Tensor (heatmap, diff, histogram, stats) · **Sweep** · **Eval Suite** · **Refusal Rate** |
-| Output | **Export Model** |
+| Connections | **API Model** (Claude, GPT, Gemini, Grok, Hermes, ... through a connection) · **Ask API Model** · **Agent** |
+| Output | **Export Model** · **Serve Model** |
 
 **Examples…** (toolbar) loads ready-made graphs: steering + sweep + export, merging base + instruct, and scoring an edit with evals.
 **Save graph / Open graph** download and load the graph as JSON.
@@ -247,6 +252,44 @@ Pick any upstream node and one of its numeric settings, plus a range. At each va
 Hover the charts for values. Click a point or a sample to set that value on the node.
 Sweep runs on **Run** and on its own button, but not during Live auto-runs.
 
+### Connections and agents
+The **Connect** panel links Waits to hosted models. Presets: Anthropic (Claude), OpenAI, Google Gemini, xAI Grok,
+OpenRouter, Nous Portal (Hermes), Groq, Mistral, DeepSeek, Together AI, Ollama and LM Studio. **Add a custom connection**
+for anything else that speaks the OpenAI chat API (vLLM, llama.cpp, LiteLLM, your own gateway) or the Anthropic API.
+Paste a key and press **Test** to list the provider's models; click one to put it on an **API Model** node.
+Keys can also come from the usual environment variables (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
+`XAI_API_KEY`, `OPENROUTER_API_KEY`, ...); Claude also works after `ant auth login`.
+
+- **API Model** picks a connection, a model id and (Claude) an effort level, and outputs an LLM.
+- **Ask API Model** sends a prompt and outputs the answer as TEXT, which can feed a local Generate. Answers are cached,
+  so re-running the graph doesn't pay twice. Live mode skips it.
+- **Agent** runs a hosted model in a tool loop and shows each step as it happens. Its tools:
+  - *Waits tools* (with a model wired into `model`, and optionally `reference`): ask the edited and the reference
+    model, describe the edits, run a benchmark sample, perplexity, refusal rate.
+  - *Web*: Claude uses Anthropic's hosted web search and web fetch. Other models get `fetch_url` (public pages only:
+    it refuses this computer, the local network and private ranges, after DNS and on every redirect) and a
+    `web_search` tool when a Brave or Tavily connection has a key.
+  - Agents get nothing that reads or writes files or runs programs on this computer.
+  It runs only when you click **Run agent**, and stops after `max_steps` model calls.
+- **Refusal Rate** has an optional `judge` input: wire an API Model there and it decides which replies are refusals
+  instead of the keyword markers.
+- Claude calls go through the official `anthropic` SDK. On Claude Opus 5.5, Sonnet 5.5 and Fable models they ask for
+  Anthropic's server-side refusal fallback (`fallbacks: "default"`), so a request a safety check declines can be
+  answered by another Claude model in the same call; the Agent shows when that happened.
+
+### Serving edited models to agent apps
+**Serve Model** publishes the edited model wired into it at Waits' OpenAI-compatible endpoint, as `waits/<name>`,
+while Waits is open. Point Hermes Agent, the OpenAI Agents SDK, LangChain or any OpenAI client at it:
+
+```
+base_url = http://127.0.0.1:8199/v1      (the Connect panel shows the exact address)
+api_key  = the serve key from the Connect panel
+model    = waits/my-edit                 (or any downloaded model's Hugging Face id, unedited)
+```
+
+It supports `/v1/models` and `/v1/chat/completions` (with `stream`), without tool calling. It answers only programs
+on this computer that send the serve key; **New key** in the Connect panel replaces it.
+
 ### Export
 Writes `exports/<name>/` as a standard Hugging Face folder (`model.safetensors`, config, tokenizer,
 generation config) plus `waits_edit.json` (the exact edit recipe) and a `Modelfile` for Ollama.
@@ -276,6 +319,15 @@ Waits runs a local web server that only it should talk to:
 - The Terminal panel is a real shell running as you, so it gets the same checks over its WebSocket: a loopback
   `Host`, a loopback `Origin`, and the per-launch token. It is switched off whenever `--host` makes Waits reachable
   from other machines, and every shell ends when its tab, the window or Waits closes.
+- API keys for connections are stored in `connections.json` in the data folder, encrypted with Windows DPAPI so only
+  your Windows account can read them. The page is never sent a key, only whether one is set, and workflows store only
+  a connection's name. The address a key is sent to comes from the saved connection, so an imported workflow can't
+  send your key elsewhere.
+- The OpenAI-compatible endpoint (`/v1`) needs its own serve key as a Bearer token, separate from the page's token,
+  and has the same loopback Host and Origin checks. Requests can't start a model download: only served and already
+  downloaded models answer.
+- Agents have no file or shell tools. Their `fetch_url` tool only reaches public addresses, so a web page can't point
+  an agent at Waits or anything else on your network.
 - Pages get a strict Content-Security-Policy; the API docs pages are off.
 - Models load with `trust_remote_code=False`. A model id must be a Hugging Face id (`org/name`) or a local folder,
   never a network path.
@@ -296,8 +348,12 @@ waits/
   engine.py    node registry (served to the UI) + graph executor with cross-run memoization
   cancel.py    the Stop flag checked between nodes, prompts, batches and tokens
   terminal.py  the Terminal panel's shell (ConPTY via pywinpty on Windows, a pty elsewhere)
+  connections.py hosted-model connections, DPAPI key store, Claude (anthropic SDK) and OpenAI-compatible calls
+  agents.py    the Agent tool loop, Waits tools, guarded web fetch, refusal judge
+  serve.py     the OpenAI-compatible endpoint for edited models
   server.py    FastAPI: /api/nodes, /api/run (NDJSON stream), /api/cancel, /api/models, /api/params, /api/tensor, /api/diffmap;
-               /api/terminal (WebSocket); loopback Host/Origin check and per-launch token
+               /api/terminal (WebSocket); /api/connections; /v1 (OpenAI-compatible, serve key);
+               loopback Host/Origin check and per-launch token
   static/      node editor (app.js) and styles; vendor/xterm is xterm.js (MIT) for the terminal
 ```
 

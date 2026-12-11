@@ -6,5 +6,6 @@ accelerate==1.16.0
 fastapi==0.167.0
 uvicorn[standard]==0.56.0
 pywinpty==3.1.2; sys_platform == "win32"  # the Terminal panel (ConPTY)
+anthropic==2.20.0  # Claude connections and agents
 # torch: install separately (CPU or CUDA build); tested with torch 2.15.0+cpu
 # optional: pywebview==6.2.1  (for run.py --desktop)
