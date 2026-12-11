@@ -23,6 +23,7 @@ from pathlib import Path
 import torch
 from safetensors.torch import save_file
 
+from . import licenses
 from .models import parse_index_set
 from .ops import DIRECTIONS, ModelSpec, materialize
 from .paths import EXPORT_DIR
@@ -165,11 +166,22 @@ def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str
     tokenizer.save_pretrained(out)
     if gen_cfg is not None:
         gen_cfg.save_pretrained(out)
+    del sd
+
+    # the source models' licenses (and a README model card, which the GGUF converter also reads)
+    progress(1, 4, "copying the model's license")
+    try:
+        lic = licenses.write(out, spec, spec.describe(), name)
+    except Exception as e:  # noqa: BLE001
+        lic = {"licenses": [], "license_files": [], "license_notes": [], "modelfile_license": "",
+               "warnings": [f"Couldn't copy the model's license ({type(e).__name__}: {e}). Check its terms "
+                            "before sharing this export."]}
+    warnings += lic["warnings"]
     (out / "waits_edit.json").write_text(json.dumps({
         "base_model": spec.base, "edits": spec.describe(), "baked": baked, "warnings": warnings,
         "dtype": dtype, "exported_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "licenses": lic["licenses"], "license_files": lic["license_files"],
     }, indent=2))
-    del sd
 
     # 4) verify by reloading the folder like any other user would
     check = None
@@ -208,13 +220,15 @@ def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str
                 tail = (r.stderr or r.stdout).strip().splitlines()[-6:]
                 warnings.append("GGUF conversion failed:\n" + "\n".join(tail))
 
-    (out / "Modelfile").write_text(f"FROM ./{gguf_file}\n" if gguf_file else "FROM .\n")
+    (out / "Modelfile").write_text(licenses.modelfile(f"FROM ./{gguf_file}\n" if gguf_file else "FROM .\n",
+                                                      lic["modelfile_license"]), encoding="utf-8")
 
-    files = sorted(p.name for p in out.iterdir())
-    size = sum(p.stat().st_size for p in out.iterdir() if p.is_file())
+    files = sorted(str(p.relative_to(out)).replace("\\", "/") for p in out.rglob("*") if p.is_file())
+    size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
     progress(4, 4, "done")
     return {
         "path": str(out), "name": name, "files": files, "size_mb": round(size / 2**20, 1),
         "baked": baked, "warnings": warnings, "check": check, "gguf": gguf_file,
         "seconds": round(time.time() - t0, 1), "n_edits": len(spec.ops),
+        "licenses": lic["licenses"], "license_notes": lic["license_notes"],
     }

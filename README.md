@@ -73,6 +73,8 @@ Backend checks:
   model-id validation, server-side limits and that Stop ends a long generation within seconds.
 - `.venv\Scripts\python -u tests\test_terminal.py` checks that the terminal refuses connections without the token or
   from another site, runs PowerShell with the app's Python, follows resizes, and ends its shell when closed.
+- `.venv\Scripts\python -u tests\test_export_license.py` checks that exports carry the source model's license files,
+  model card, Modelfile license and notes, for one model, a merge and an unlicensed folder.
 - `.venv\Scripts\python -u tests\test_connections.py` runs the connections and agents against mock providers (no keys,
   no cost): key storage, the Claude and OpenAI-compatible tool loops, refusals, the judge, the web-fetch guard and the
   OpenAI-compatible endpoint's key and origin checks.
@@ -325,6 +327,13 @@ It runs only when you click **Export now**.
 - **Skip Layers** removes those layers and renumbers the rest.
 - **Steer** is baked in exactly as an MLP output bias: GPT-2 already has one, and for Llama-architecture models `mlp_bias` is switched on.
   Architectures without an MLP bias (e.g. Qwen) export without the steering, with a warning.
+- **The original model's license comes with it.** An edited model stays under the license of the model(s) it came
+  from, so each export gets that model's license files (from its Hugging Face repository; the standard Apache-2.0 text
+  when a repository has none), a `README.md` model card naming the license and base model, and the license text in the
+  `Modelfile` (`ollama show --license`). GGUF files pick the license up from the card. A merge lists every source and
+  keeps each one's files under `licenses/<model>/`. For licenses that ask something of derivatives (Llama's naming
+  and "Built with Llama", Gemma's terms, research-only licenses) the result shows a note, and an export whose source
+  states no license shows a warning. Local folders are named only by their folder name in these files.
 - **verify** reloads the folder with `transformers` and checks that it predicts the same tokens as the in-app model.
 - **GGUF**: set `gguf` to f16/bf16/q8_0 and set the `LLAMA_CPP_DIR` environment variable to a local llama.cpp checkout
   before starting Waits. It runs that checkout's `convert_hf_to_gguf.py` with a Python found on PATH.

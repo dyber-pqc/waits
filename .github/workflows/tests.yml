@@ -49,5 +49,7 @@ jobs:
         run: $PY -u tests/test_security.py
       - name: Connections, agents and the OpenAI-compatible endpoint (mock providers)
         run: $PY -u tests/test_connections.py
+      - name: Exports carry the model's license
+        run: $PY -u tests/test_export_license.py
       - name: Terminal panel
         run: $PY -u tests/test_terminal.py

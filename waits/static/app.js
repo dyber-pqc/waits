@@ -987,6 +987,11 @@ function renderExport(ui, kids) {
   }
   if (ui.baked.length) kids.push(h('div', {}, h('span', { class: 'muted' }, 'Baked into weights: '), ui.baked.map((b) => h('span', { class: 'chip' }, b))));
   if (ui.gguf) kids.push(h('div', {}, h('span', { class: 'muted' }, 'GGUF: '), h('b', {}, ui.gguf)));
+  if (ui.licenses && ui.licenses.length) kids.push(h('div', {}, h('span', { class: 'muted' }, 'License: '),
+    ui.licenses.map((l, i) => h('span', {}, i ? ' · ' : '', h('b', {}, l.license),
+      ui.licenses.length > 1 ? h('span', { class: 'muted' }, ` (${l.model})`) : '')),
+    h('span', { class: 'muted' }, ' — carried from the original model, with its license files')));
+  for (const n of ui.license_notes || []) kids.push(h('div', { class: 'muted small' }, n));
   for (const w of ui.warnings) kids.push(h('div', { class: 'warnline' }, w));
   kids.push(h('div', {}, ui.files.map((f) => h('span', { class: 'chip' }, f))));
   const cmd = `ollama create ${ui.name.toLowerCase()} -f "${ui.path}${ui.path.includes('\\') ? '\\' : '/'}Modelfile"`;
