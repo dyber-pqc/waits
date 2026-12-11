@@ -47,7 +47,7 @@ or `WAITS_HOME`). The Terminal panel uses your login shell. Connection keys are 
 .venv\Scripts\python run.py --desktop  # native window
 ```
 
-First setup (already done in this folder):
+First setup (already done in this folder). Waits is built and tested on **Python 3.15.3**:
 
 ```powershell
 python -m venv .venv

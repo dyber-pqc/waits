@@ -1,9 +1,9 @@
-# Image scan (Grype) exceptions. Each entry is a vulnerability with NO fix released for the Python 3.14 line:
-# the scanner lists the fix as Python 3.15/3.16 only. Remove an entry as soon as a 3.14 release fixes it.
+# Image scan (Grype) exceptions. Each entry is a Python interpreter vulnerability whose only listed fix is
+# Python 3.16, which has no stable release yet (3.16.0a2 as of 2026-12-11; PyTorch doesn't support it).
+# Waits ships Python 3.15.3. Remove an entry as soon as a stable release fixes it.
 # Everything not listed here still fails the release if a fix exists. Reviewed 2026-12-11.
 ignore:
   - {vulnerability: CVE-2026-107784, package: {name: python, type: binary}}
-  - {vulnerability: CVE-2025-15367, package: {name: python, type: binary}}
   - {vulnerability: CVE-2026-116566, package: {name: python, type: binary}}
   - {vulnerability: CVE-2026-115559, package: {name: python, type: binary}}
   - {vulnerability: CVE-2026-16052, package: {name: python, type: binary}}

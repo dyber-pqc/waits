@@ -2,7 +2,7 @@
 #   docker run --rm -p 127.0.0.1:8199:8199 -v waits-data:/data ghcr.io/dyber-pqc/waits
 # then open http://localhost:8199. Publish the port on 127.0.0.1 only: Waits has no login.
 # The Terminal panel is off in the container (Waits turns it off whenever it listens beyond loopback).
-FROM python:3.14-slim@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
+FROM python:3.15.3-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
 
 LABEL org.opencontainers.image.title="Waits" \
       org.opencontainers.image.description="A visual lab for open-weight language models. Built by Dyber." \
