@@ -178,7 +178,7 @@ function renderNode(n) {
     el.querySelectorAll(tag).forEach((x) => x.addEventListener('mousedown', (e) => e.stopPropagation()));
   }
   el.querySelectorAll('.nres').forEach((x) => x.addEventListener('mousedown', (e) => { e.stopPropagation(); select(n.id); }));
-  el.addEventListener('wheel', (e) => { const r = el.querySelector('.nres'); if (r.contains(e.target) && r.scrollHeight > r.clientHeight) e.stopPropagation(); });
+  el.addEventListener('wheel', (e) => { const r = el.querySelector('.nres'); if (!e.ctrlKey && r.contains(e.target) && r.scrollHeight > r.clientHeight) e.stopPropagation(); });
 
   n.el = el;
   styleNode(n);
@@ -442,7 +442,18 @@ canvas.addEventListener('dblclick', (e) => {
 canvas.addEventListener('contextmenu', (e) => {
   if (e.target === canvas || e.target === world || e.target === wires) { e.preventDefault(); openSearch(e.clientX, e.clientY); }
 });
+// Pinch and Ctrl+wheel must never magnify the whole window (it hides the controls you'd need to undo it).
+// Over the canvas they zoom the graph (the canvas wheel handler); anywhere else they do nothing.
+addEventListener('wheel', (e) => { if (e.ctrlKey || e.metaKey) e.preventDefault(); }, { passive: false, capture: true });
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+const ZOOM_KEYS = { Equal: 1.2, NumpadAdd: 1.2, Minus: 1 / 1.2, NumpadSubtract: 1 / 1.2, Digit0: 0, Numpad0: 0 };
 addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.code in ZOOM_KEYS) { // Ctrl +/-/0 zoom the graph, not the page
+    e.preventDefault();
+    const f = ZOOM_KEYS[e.code];
+    if (f) zoomBy(f); else zoomTo(1);
+    return;
+  }
   if (e.ctrlKey && isBackquote(e)) { e.preventDefault(); if (e.shiftKey) Bottom.newTerminal(); else Bottom.toggle(); return; }
   if (e.target.closest?.('#bt-body .term')) return; // keys typed in a terminal belong to the shell
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
@@ -530,22 +541,42 @@ $('input', search).addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && items[searchCtx.idx]) pickSearch(items[searchCtx.idx]);
   if (e.key === 'Escape') closePopups();
 });
+const mi = (label, key, fn) => h('div', { class: 'mi', role: 'menuitem', onclick: () => { closePopups(); fn(); } }, label, key ? h('span', { class: 'k' }, key) : null);
+const msep = () => h('div', { class: 'msep' });
+function showMenu(e, items) {
+  e.preventDefault(); e.stopPropagation(); closePopups();
+  ctx.replaceChildren(...items.filter(Boolean));
+  ctx.hidden = false;
+  const r = ctx.getBoundingClientRect();
+  ctx.style.left = Math.max(4, Math.min(e.clientX, innerWidth - r.width - 8)) + 'px';
+  ctx.style.top = Math.max(4, Math.min(e.clientY, innerHeight - r.height - 8)) + 'px';
+}
+// A small in-app text dialog (browser prompt() boxes are unreliable inside the desktop window).
+function askText(title, value = '', ok = 'OK') {
+  return new Promise((resolve) => {
+    const inp = h('input', { type: 'text', value, maxlength: 80, spellcheck: 'false', 'aria-label': title });
+    const dlg = h('dialog', { class: 'ask' },
+      h('form', { method: 'dialog' }, h('div', { class: 'ask-t' }, title), inp,
+        h('div', { class: 'row ask-b' }, h('button', { value: 'cancel', type: 'button', onclick: () => dlg.close('') }, 'Cancel'),
+          h('button', { class: 'primary', value: 'ok' }, ok))));
+    dlg.addEventListener('close', () => { const v = dlg.returnValue === 'ok' ? inp.value.trim() : ''; dlg.remove(); resolve(v || null); });
+    document.body.append(dlg); dlg.showModal(); inp.select();
+  });
+}
 function nodeMenu(e, n) {
-  e.preventDefault(); closePopups(); select(n.id);
-  const mi = (label, key, fn) => h('div', { class: 'mi', onclick: () => { closePopups(); fn(); } }, label, key ? h('span', { class: 'k' }, key) : null);
-  ctx.replaceChildren(
-    n.def.output_node ? mi('Run this node', 'Ctrl+Shift+Enter', () => run({ only: [n.id] })) : '',
+  select(n.id);
+  showMenu(e, [
+    n.def.output_node ? mi('Run this node', 'Ctrl+Shift+Enter', () => run({ only: [n.id] })) : null,
     mi('Rename…', '', () => Props.open('node', true)),
     mi(n.bypass ? 'Turn bypass off' : 'Bypass', 'Ctrl+B', () => toggleBypass(n)),
     mi(n.collapsed ? 'Expand' : 'Collapse', 'Alt+C', () => toggleCollapse(n)),
     mi(n.pinned ? 'Unpin' : 'Pin in place', '', () => togglePin(n)),
-    h('div', { class: 'msep' }),
+    msep(),
     mi('Duplicate (keeps inputs)', 'Ctrl+D', () => duplicateNode(n)),
     mi('Clear result', '', () => clearResult(n)),
     mi('Info', '', () => Props.open('info', true)),
-    h('div', { class: 'msep' }),
-    mi('Delete', 'Del', () => removeNode(n.id)));
-  ctx.style.left = Math.min(e.clientX, innerWidth - 240) + 'px'; ctx.style.top = Math.min(e.clientY, innerHeight - 340) + 'px'; ctx.hidden = false;
+    msep(),
+    mi('Delete', 'Del', () => removeNode(n.id))]);
 }
 addEventListener('mousedown', (e) => {
   if (!search.contains(e.target) && !ctx.contains(e.target)) { search.hidden = true; ctx.hidden = true; }
@@ -1995,45 +2026,115 @@ const WF = {
     if (!this.tabs.length) { this.activeId = null; this.newTab(); return; }
     if (this.activeId === id) { this.activeId = null; this.switchTo(this.tabs[Math.max(0, i - 1)].id); } else this.store();
   },
-  rename(t) {
-    const v = prompt('Workflow name', t.name);
-    if (v && v.trim()) { t.name = v.trim().slice(0, 80); this.store(); }
+  closeOthers(id) {
+    const others = this.tabs.filter((t) => t.id !== id), dirty = others.filter((t) => t.dirty).length;
+    if (dirty && !confirm(`Close ${others.length} other tab${others.length > 1 ? 's' : ''}? ${dirty} ha${dirty > 1 ? 've' : 's'} changes that aren't saved in Workflows.`)) return;
+    this.tabs = this.tabs.filter((t) => t.id === id);
+    if (this.activeId !== id) { this.activeId = null; this.switchTo(id); } else this.store();
+  },
+  graphOf(t) { return t.id === this.activeId ? serialize() : t.graph; },
+  duplicate(t) {
+    const g = structuredClone(this.graphOf(t));
+    this.newTab(g, (t.name === 'Unsaved workflow' ? 'Unsaved workflow' : t.name + ' copy').slice(0, 80));
+    setStatus(`Duplicated "${t.name}"`);
+  },
+  download(t) {
+    const name = (t.name || 'waits-workflow').replace(/[^\w.-]+/g, '-');
+    downloadJson(this.graphOf(t), name);
+  },
+  // Rename a tab. If it is saved in Workflows, the saved copy is renamed with it.
+  setName(t, v) {
+    v = (v || '').trim().slice(0, 80);
+    if (!v || v === t.name) return false;
+    const lib = this.library();
+    if (t.saved != null && lib[t.name]) {
+      if (lib[v] && !confirm(`Replace the saved workflow "${v}"?`)) return false;
+      lib[v] = lib[t.name]; delete lib[t.name];
+      localStorage.setItem('waits.saved', JSON.stringify(lib));
+    }
+    t.name = v; this.store(); this.renderList();
+    setStatus(`Renamed to "${v}"`);
+    return true;
+  },
+  rename(t) { this.renaming = t.id; this.renderTabs(); },
+  tabMenu(e, t) {
+    showMenu(e, [
+      mi('Rename…', 'Double-click', () => this.rename(t)),
+      mi(t.saved != null ? 'Save' : 'Save…', t.id === this.activeId ? 'Ctrl+S' : '', () => this.save(t, false)),
+      mi('Save as…', t.id === this.activeId ? 'Ctrl+Shift+S' : '', () => this.save(t, true)),
+      mi('Duplicate', '', () => this.duplicate(t)),
+      mi('Download as file (.json)', '', () => this.download(t)),
+      msep(),
+      mi('Close', 'Middle-click', () => this.close(t.id)),
+      this.tabs.length > 1 ? mi('Close other tabs', '', () => this.closeOthers(t.id)) : null]);
   },
   renderTabs() {
     const box = $('#tabs');
+    if (this.renaming && box.querySelector('.tab-rn')) return; // don't wipe a name being typed (autosave re-renders tabs)
     box.replaceChildren(...this.tabs.map((t) => {
-      const el = h('div', { class: 'tab' + (t.id === this.activeId ? ' act' : ''), role: 'tab', title: t.name + ' (double-click to rename)', onclick: () => this.switchTo(t.id), ondblclick: () => this.rename(t) },
+      if (t.id === this.renaming) {
+        let done = false;
+        const inp = h('input', { class: 'tab-rn', value: t.name, maxlength: 80, spellcheck: 'false', 'aria-label': 'Workflow name' });
+        const finish = (keep) => { if (done) return; done = true; this.renaming = null; if (!(keep && this.setName(t, inp.value))) this.renderTabs(); };
+        inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') finish(true); else if (e.key === 'Escape') finish(false); });
+        inp.addEventListener('blur', () => finish(true));
+        inp.addEventListener('mousedown', (e) => e.stopPropagation());
+        requestAnimationFrame(() => { inp.focus(); inp.select(); });
+        return h('div', { class: 'tab act renaming', role: 'tab' }, inp);
+      }
+      const el = h('div', { class: 'tab' + (t.id === this.activeId ? ' act' : ''), role: 'tab', title: t.name + ' (double-click to rename, right-click for more)', onclick: () => this.switchTo(t.id), ondblclick: () => this.rename(t) },
         h('span', { class: 'nm' }, t.name), t.dirty ? h('span', { class: 'dirty', title: 'Not saved in Workflows' }) : null,
         h('button', { class: 'tx', title: 'Close', 'aria-label': 'Close ' + t.name, onclick: (e) => { e.stopPropagation(); this.close(t.id); } }, icon('x')));
       el.addEventListener('auxclick', (e) => { if (e.button === 1) this.close(t.id); });
+      el.addEventListener('contextmenu', (e) => this.tabMenu(e, t));
       return el;
     }));
   },
   library() { try { return JSON.parse(localStorage.getItem('waits.saved')) || {}; } catch { return {}; } },
-  saveActive(asNew = false) {
-    const t = this.active(), lib = this.library();
+  saveActive(asNew = false) { const t = this.active(); if (t) return this.save(t, asNew); },
+  async save(t, asNew = false) {
+    const lib = this.library();
     let name = t.name;
     if (asNew || t.saved == null || name === 'Unsaved workflow') {
-      name = prompt('Save workflow as', name === 'Unsaved workflow' ? '' : name);
-      if (!name || !name.trim()) return;
-      name = name.trim().slice(0, 80);
+      name = await askText(asNew ? 'Save a copy as' : 'Save workflow as', name === 'Unsaved workflow' ? '' : (asNew ? name + ' copy' : name), 'Save');
+      if (!name) return;
+      name = name.slice(0, 80);
       if (lib[name] && name !== t.name && !confirm(`Replace the saved workflow "${name}"?`)) return;
     }
-    t.name = name; t.graph = serialize();
-    lib[name] = { graph: t.graph, saved: Date.now() };
+    const graph = this.graphOf(t);
+    if (asNew && t.saved != null && name !== t.name) { // keep the original tab as it was; the copy opens in its own tab
+      lib[name] = { graph, saved: Date.now() };
+      localStorage.setItem('waits.saved', JSON.stringify(lib));
+      const c = this.newTab(structuredClone(graph), name);
+      c.saved = this.sig(c.graph = serialize()); this.store(); this.renderList();
+      setStatus(`Saved a copy as "${name}"`);
+      return;
+    }
+    t.name = name; t.graph = graph;
+    lib[name] = { graph, saved: Date.now() };
     localStorage.setItem('waits.saved', JSON.stringify(lib));
-    t.saved = this.sig(t.graph);
+    t.saved = this.sig(graph); t.dirty = false;
     this.store(); this.renderList();
     setStatus(`Saved "${name}"`);
   },
   renderList() {
     const lib = this.library(), names = Object.keys(lib).sort((a, b) => lib[b].saved - lib[a].saved);
-    $('#wf-list').replaceChildren(...(names.length ? names.map((nm) => h('div', { class: 'li', onclick: () => this.openSaved(nm) },
-      h('span', { class: 't' }, nm),
-      h('span', { class: 'acts' },
-        h('button', { title: 'Rename', onclick: (e) => { e.stopPropagation(); this.renameSaved(nm); } }, 'Rename'),
-        h('button', { class: 'danger', title: 'Delete', onclick: (e) => { e.stopPropagation(); this.deleteSaved(nm); } }, 'Delete')),
-      h('span', { class: 'd' }, `${(lib[nm].graph.nodes || []).length} nodes · saved ${ago(lib[nm].saved)}`))) : [h('div', { class: 'empty' }, 'Nothing saved yet. Ctrl+S saves the current tab here.')]));
+    $('#wf-list').replaceChildren(...(names.length ? names.map((nm) => {
+      const el = h('div', { class: 'li', title: 'Click to open, right-click for more', onclick: () => this.openSaved(nm) },
+        h('span', { class: 't' }, nm),
+        h('span', { class: 'acts' },
+          h('button', { title: 'Rename', onclick: (e) => { e.stopPropagation(); this.renameSaved(nm); } }, 'Rename'),
+          h('button', { class: 'danger', title: 'Delete', onclick: (e) => { e.stopPropagation(); this.deleteSaved(nm); } }, 'Delete')),
+        h('span', { class: 'd' }, `${(lib[nm].graph.nodes || []).length} nodes · saved ${ago(lib[nm].saved)}`));
+      el.addEventListener('contextmenu', (e) => showMenu(e, [
+        mi('Open', '', () => this.openSaved(nm)),
+        mi('Rename…', '', () => this.renameSaved(nm)),
+        mi('Duplicate', '', () => this.duplicateSaved(nm)),
+        mi('Download as file (.json)', '', () => { const x = this.library()[nm]; if (x) downloadJson(x.graph, nm.replace(/[^\w.-]+/g, '-')); }),
+        msep(),
+        mi('Delete', '', () => this.deleteSaved(nm))]));
+      return el;
+    }) : [h('div', { class: 'empty' }, 'Nothing saved yet. Ctrl+S, or right-click a tab and choose Save, keeps the current tab here.')]));
   },
   openSaved(nm) {
     const e = this.library()[nm];
@@ -2043,13 +2144,26 @@ const WF = {
     const t = this.newTab(structuredClone(e.graph), nm);
     t.saved = this.sig(serialize()); this.store();
   },
-  renameSaved(nm) {
-    const lib = this.library(), v = prompt('Rename workflow', nm);
-    if (!v || !v.trim() || v.trim() === nm) return;
-    lib[v.trim()] = lib[nm]; delete lib[nm];
+  async renameSaved(nm) {
+    const v = await askText('Rename workflow', nm, 'Rename');
+    if (!v || v === nm) return;
+    const lib = this.library();
+    if (!lib[nm]) return;
+    if (lib[v] && !confirm(`Replace the saved workflow "${v}"?`)) return;
+    lib[v] = lib[nm]; delete lib[nm];
     localStorage.setItem('waits.saved', JSON.stringify(lib));
-    for (const t of this.tabs) if (t.name === nm) t.name = v.trim();
+    for (const t of this.tabs) if (t.name === nm) t.name = v;
     this.store(); this.renderList();
+    setStatus(`Renamed to "${v}"`);
+  },
+  duplicateSaved(nm) {
+    const lib = this.library();
+    if (!lib[nm]) return;
+    let v = nm + ' copy', i = 2;
+    while (lib[v]) v = `${nm} copy ${i++}`;
+    lib[v] = { graph: structuredClone(lib[nm].graph), saved: Date.now() };
+    localStorage.setItem('waits.saved', JSON.stringify(lib));
+    this.renderList(); setStatus(`Saved a copy as "${v}"`);
   },
   deleteSaved(nm) {
     if (!confirm(`Delete the saved workflow "${nm}"? This can't be undone.`)) return;
@@ -2356,10 +2470,10 @@ function renderTemplates() {
 const KEYS = [
   ['Ctrl+Enter', 'Run the workflow'], ['Ctrl+Shift+Enter', 'Run the selected node'], ['Ctrl+.', 'Stop the run and clear the queue'],
   ['Double-click canvas', 'Search and add a node (also right-click)'], ['Drag from an output dot', 'Connect; drop on empty canvas to add a matching node'],
-  ['Drag the background', 'Pan'], ['Mouse wheel', 'Zoom'], ['.', 'Fit everything in view'], ['= / -', 'Zoom in / out'], ['0', 'Zoom to 100%'],
+  ['Drag the background', 'Pan'], ['Mouse wheel / Pinch', 'Zoom the graph (the rest of the window keeps its size)'], ['Ctrl+= / Ctrl+-', 'Zoom the graph in / out'], ['Ctrl+0', 'Graph back to 100%'], ['.', 'Fit everything in view'], ['= / -', 'Zoom in / out'], ['0', 'Zoom to 100%'],
   ['Delete', 'Delete the selected node'], ['Ctrl+D', 'Duplicate (keeps inputs)'], ['Ctrl+B', 'Bypass the selected node'], ['Alt+C', 'Collapse the selected node'],
   ['Double-click a title', 'Rename the node'], ['P', 'Show or hide the node panel'], ['N', 'Node library'], ['M', 'Minimap'], ['L', 'Show or hide links'],
-  ['Ctrl+S', 'Save the workflow'], ['Ctrl+Shift+S', 'Save as…'], ['Ctrl+O', 'Open a workflow file'], ['Alt+N', 'New workflow tab'], ['Esc', 'Close menus'],
+  ['Ctrl+S', 'Save the workflow'], ['Ctrl+Shift+S', 'Save as…'], ['Ctrl+O', 'Open a workflow file'], ['Alt+N', 'New workflow tab'], ['Double-click a tab', 'Rename the workflow'], ['Right-click a tab', 'Rename, save, duplicate, download or close'], ['Esc', 'Close menus'],
   ['Ctrl+`', 'Show or hide the terminal and logs'], ['Ctrl+Shift+`', 'New terminal'], ['Ctrl+C with text selected', 'Copy from the terminal (Ctrl+V pastes)'],
 ];
 function renderKeys() {
@@ -2414,11 +2528,11 @@ $('#lib-q').addEventListener('input', renderLibrary);
 $('#wf-save').addEventListener('click', () => WF.saveActive(false));
 $('#wf-saveas').addEventListener('click', () => WF.saveActive(true));
 $('#btn-clear').addEventListener('click', () => { if (confirm('Delete every node in this tab?')) { load({ view: S.view, nodes: [], links: [] }); } });
-$('#btn-export').addEventListener('click', () => {
-  const name = (WF.active()?.name || 'waits-workflow').replace(/[^\w.-]+/g, '-');
-  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' })), download: name + '.json' });
+function downloadJson(graph, name) {
+  const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(graph, null, 2)], { type: 'application/json' })), download: name + '.json' });
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-});
+}
+$('#btn-export').addEventListener('click', () => { const t = WF.active(); if (t) WF.download(t); });
 $('#btn-import').addEventListener('click', () => $('#file').click());
 $('#file').addEventListener('change', async (e) => {
   const f = e.target.files[0]; e.target.value = '';

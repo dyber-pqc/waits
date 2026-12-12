@@ -170,6 +170,7 @@ def main():
     window = webview.create_window(TITLE, html=_splash_html(APP_ROOT), width=1600, height=1000,
                                    min_size=(960, 640), background_color="#0f1115")
     state = {}
+    window.events.loaded += lambda: _lock_page_zoom(window)
 
     def boot():
         try:
@@ -190,6 +191,35 @@ def main():
         state["server"].should_exit = True
     print("=== Waits closed ===")
     _exit_soon()
+
+
+def _lock_page_zoom(window) -> None:
+    """Stop Ctrl+wheel, pinch and Ctrl +/- from magnifying the whole window.
+
+    pywebview turns WebView2's zoom control on whatever `zoomable` says, and a zoomed window hides the
+    controls needed to undo it. The app zooms its own graph instead, so page zoom is switched off here
+    (and reset to 100% in case an older build left it zoomed).
+    """
+    try:
+        from System import Action  # pythonnet, present wherever the WebView2 window is
+
+        form = window.native
+        if form is None or not hasattr(form, "webview"):
+            return
+
+        def apply():
+            wv = form.webview
+            settings = wv.CoreWebView2.Settings
+            settings.IsZoomControlEnabled = False
+            try:
+                settings.IsPinchZoomEnabled = False
+            except Exception:  # noqa: BLE001 - older WebView2 runtimes don't have it
+                pass
+            wv.ZoomFactor = 1.0
+
+        form.Invoke(Action(apply))
+    except Exception:  # noqa: BLE001 - never stop the app over this
+        traceback.print_exc()
 
 
 def _exit_soon(grace: float = 4.0):

@@ -111,6 +111,9 @@ and keys there are protected by file permissions rather than Windows DPAPI. Veri
   **Stop** (Ctrl+.) ends the current run at its next checkpoint and clears the queue.
   Tick **Live** to re-run automatically whenever you move a slider. Results are cached per node, so only the branch you changed recomputes.
 - **Tabs**: each tab is its own workflow. **Ctrl+S** saves it to the Workflows panel; Alt+N opens a new tab.
+  Double-click a tab to rename it in place. Right-click a tab to rename, save, save a copy, duplicate, download it as a
+  `.json` file, or close it (or every other tab). Saved workflows in the Workflows panel have the same right-click menu.
+- **Zoom**: the mouse wheel, a touchpad pinch and Ctrl+= / Ctrl+- zoom the graph only; the panels and toolbar keep their size.
 - **Selecting a node** shows a toolbar above it: run, bypass (leave it out and pass its input through), color, collapse, pin,
   info, duplicate, delete. **P** opens the node panel on the right with its settings (with explanations), what it takes and
   returns, and its color, title and bypass. Double-click a title to rename the node.
@@ -569,7 +572,9 @@ Nothing found combines a node graph, LLM weight editing, and live A/B testing. T
 - **Neuronpedia** — web UI for SAE features and steering on hosted models; not your local weights.
 - **InterpLens**, **NeuronDump**, **KEditVis** (research) — debuggers/visualizers covering slices of this.
 
-## Roadmap ideas
+## Roadmap
 
-1. **SAE features** (Neuronpedia-compatible), to go with the logit lens, attention, tracing and probe views.
-2. **GPU builds** (CUDA PyTorch), run cancellation, and a signed installer.
+Next up: fixes to what 0.5.0 shipped (0.5.1), GPU builds and bigger models (0.6), a signed installer and a macOS
+build (0.7), then sparse autoencoder features. The full list, in order, is in [ROADMAP.md](ROADMAP.md), and each
+item is an [issue](https://github.com/dyber-pqc/waits/issues) under a
+[milestone](https://github.com/dyber-pqc/waits/milestones).
