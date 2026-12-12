@@ -2,14 +2,19 @@
 
 # Waits — a node-graph lab for open-weight models
 
-**Built by Dyber.**
+**Built by [Dyber](https://dyber.org).**
 
 A node-graph canvas where the thing flowing through the wires is **an LLM and the edits you make to its weights**.
 Load an open-weight model, chain edits (scale, ablate heads/neurons, quantize, prune, low-rank, noise,
 steering vectors, direction ablation / "abliteration"), and compare edited vs. base outputs
-token-by-token — live, as you drag sliders.
+token-by-token — live, as you drag sliders. It also lets you look inside: watch an answer form layer by layer,
+see where attention goes, find where a fact is stored and rewrite it.
 
 ![Waits overview](docs/screenshots/1-overview.jpg)
+
+**New to this?** Waits has a Beginner mode and six short guided lessons (about 40 minutes in all) that need no
+background: see [Learning Waits](#learning-waits). Something not working? See the
+[troubleshooting guide](docs/TROUBLESHOOTING.md) or [waits.build/help](https://waits.build/help).
 
 ## Desktop app (Windows)
 
@@ -129,16 +134,87 @@ and keys there are protected by file permissions rather than Windows DPAPI. Veri
 | Category | Nodes |
 |---|---|
 | Model | Load Model (any HF causal LM: Llama/Qwen/Mistral/Gemma/SmolLM/GPT-2 families) |
-| Weight edits | Scale Weights · Add Noise · Magnitude Prune · Fake Quantize · Low-Rank (SVD) · Attention Heads · MLP Neurons · Ablate Direction (orthogonalize/abliterate) · Edit Strength (interpolate/extrapolate any edit chain) |
-| Merge | **Merge Models**: linear · SLERP · task arithmetic · TIES · DARE |
-| Activation edits | Skip Layers · Steer |
-| Directions | Contrast Direction (mean-diff of residuals between two prompt sets) |
-| Run / Analyze | Prompt · Generate (confidence-shaded tokens, top-5 on hover) · Compare A/B (per-token KL, agreement, first divergence) · Perplexity (with delta vs last run) · Inspect Tensor (heatmap, diff, histogram, stats) · **Sweep** · **Eval Suite** · **Refusal Rate** |
+| Understand | **Logit Lens** · **Attention Map** · **Causal Trace** · **Layer Similarity** · **Direction Probe** · **Weight Diff** |
+| Weight edits | Scale Weights · Add Noise · Magnitude Prune · Fake Quantize · Low-Rank (SVD) · Attention Heads · MLP Neurons · Ablate Direction (orthogonalize/abliterate) · Edit Strength (interpolate/extrapolate any edit chain) · **Edit Fact** (ROME) · **Load LoRA** · **Bake Steering** |
+| Merge | **Merge Models**: linear · SLERP · task arithmetic · TIES · DARE · **Layer Stack** (frankenmerge) |
+| Activation edits | Skip Layers · Steer · Restrict Topic |
+| Directions | Contrast Direction (mean-diff of residuals between two prompt sets) · Topic Detector |
+| Text | Prompt · **Prompt Set** (built-in lists or your .txt/.csv/.jsonl) · **Chat Template** |
+| Run / Analyze | Generate (confidence-shaded tokens, top-5 on hover) · Compare A/B (per-token KL, agreement, first divergence) · Perplexity (with delta vs last run) · Inspect Tensor (heatmap, diff, histogram, stats) · **Sweep** · **Eval Suite** · **Benchmark** · **Refusal Rate** · **Efficiency** |
 | Connections | **API Model** (Claude, GPT, Gemini, Grok, Hermes, ... through a connection) · **Ask API Model** · **Agent** |
-| Output | **Export Model** · **Serve Model** |
+| Output | **Export Model** · **Extract LoRA** · **Report** · **Push to Hub** · **Serve Model** |
 
 **Examples…** (toolbar) loads ready-made graphs: steering + sweep + export, merging base + instruct, and scoring an edit with evals.
 **Save graph / Open graph** download and load the graph as JSON.
+
+### Looking inside a model
+
+- **Logit Lens** reads the model's guess for the next word after every layer, so you can see at which layer an answer
+  forms. Name a target word to follow its probability and rank through the layers.
+- **Attention Map** draws which earlier tokens each token attends to in one layer (all heads averaged, or one head),
+  and lists what each head focuses on, including "attention sinks" on the first token.
+- **Causal Trace** runs a prompt with a few words swapped (Colosseum for Eiffel Tower), then copies the clean run's
+  hidden state into it one layer and token at a time. The bright cells show where the fact is carried. (The last token
+  at late layers always lights up: that is just the output.)
+- **Layer Similarity** measures how much each layer changes its input, and optionally what skipping each one costs in
+  perplexity, to pick layers for Skip Layers or Layer Stack.
+- **Direction Probe** scores new prompts against a direction from Contrast Direction, with the separation (Cohen's d)
+  and the best single cutoff, so you can check a direction means what you think before you steer with it.
+- **Weight Diff** compares two models tensor by tensor: overall change, by layer and by kind, and the tensors that moved
+  most. Useful for fine-tunes, merges and checking that an edit touched only what you meant.
+
+![Causal Trace finds where the Eiffel Tower fact is looked up; Weight Diff shows an edit changed one tensor](docs/screenshots/20-causal-trace.jpg)
+
+### Editing facts, adapters and layers
+
+- **Edit Fact** rewrites one association ("The Eiffel Tower is in" → " Rome") with a rank-one change to one MLP layer,
+  the ROME method. It solves for several phrasings of the subject at once, so rephrasings change too, and shows the
+  answers to check prompts before and after (unrelated facts should stay put). Layer "auto" picks 15% of the depth.
+- **Load LoRA** applies a PEFT LoRA adapter (safetensors only; pickled `.bin` files are refused) from an export name,
+  a local folder or a Hugging Face repo, at any scale. **Extract LoRA** does the reverse: it packs the difference
+  between two models into an adapter at the rank you choose and reports how much of the change it keeps.
+- **Layer Stack** builds a model from layer ranges of one or two models of the same architecture, for example
+  `a:0-15, a:8-29` (a deeper model with repeated middle layers) or `a:0-19, b:20-29`. It exports as a normal model.
+- **Bake Steering** writes a steering vector into bias weights so it survives export and works in llama.cpp, Ollama and
+  Transformers: exact on Llama-type models (a new MLP output bias) and GPT-2, approximate on Qwen (through the attention
+  value bias, with the share it reaches reported). Export already bakes Steer on Llama and GPT-2; this node makes it
+  explicit and covers more models.
+
+![Edit Fact moves the Eiffel Tower to Rome; the Louvre and Germany keep their answers](docs/screenshots/21-edit-fact.jpg)
+
+### Prompts, reports and sharing
+
+- **Prompt Set** gives a list of prompts from a built-in set (benign prompts over-cautious models refuse, everyday
+  questions, medical and general questions, happy and sad sentences) or your own list. **Load file…** reads a .txt
+  (one per line), .csv (first column) or .jsonl (`prompt`, `text`, `instruction` or `question` field) in the app window;
+  the server never reads files for a workflow. Wire it into Refusal Rate, Efficiency, Contrast Direction, Topic Detector
+  or Direction Probe.
+- **Chat Template** wraps a prompt in the model's own chat format, with a system prompt and an optional start of the
+  reply, and shows the hidden special tokens. Generate uses its output as is.
+- **Report** writes every result in the workflow into one Markdown file (`exports/reports/`), ready to share. It never
+  includes paths on your computer.
+- **Push to Hub** uploads an export or adapter, with its license files and model card, to Hugging Face. It is private
+  by default and uses the Hugging Face connection's token or your `hf auth login` sign-in.
+
+## Learning Waits
+
+For people new to language models:
+
+- **Welcome screen**: the first time Waits opens it asks whether you're new. Choosing "show me around" turns on
+  Beginner mode and starts the first lesson.
+- **Beginner mode** (Learn panel or Settings): every node shows a plain-language description, each result gets a
+  "What this means" explanation under it, and less-used settings move under "More settings".
+- **Lessons** (Learn panel): six short guided tours on SmolLM2-135M, each in its own tab. A coach card walks through
+  the workflow one node at a time, highlights it, and can run it for you:
+  1. Meet a language model · 2. Watch an answer form · 3. Steer a mood · 4. Find and rewrite a fact ·
+  5. Measure before you trust an edit · 6. Save, share and report.
+- **Glossary**: 36 terms, from "token" and "layer" to "logit lens" and "ROME", searchable in the Learn panel.
+- **Info tab**: each node's panel explains what it does in plain words, when to use it, and something to try.
+- **Fix tips**: when a node fails with a known problem, the error comes with a "How to fix" note.
+- **Help**: common problems and fixes in the Learn panel, in [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and at
+  [waits.build/help](https://waits.build/help).
+
+![Beginner mode with the Learn panel and lesson 2: the Logit Lens shows the answer forming layer by layer](docs/screenshots/19-learn.jpg)
 
 ### Removing or adding restrictions
 Open **Examples → Remove / add restrictions (Qwen 0.5B)**. It finds the model's "refusal direction" with Contrast
@@ -150,20 +226,43 @@ Direction (24 mild would-refuse requests vs. 24 matched harmless ones, at the mi
   with a negative strength (e.g. −2) is the weight-edit version that exports anywhere.
 - **Measure**: Refusal Rate on held-out prompts against the unedited model, and Benchmark for the cost.
 
-Measured on Qwen2.5-0.5B-Instruct (`tests/test_restrictions.py`, 8 held-out prompts each):
+Measured with `bench/` (see [Measuring the recipes](#measuring-the-recipes)): refusal rates with 95% ranges, ARC-Easy
+(1,200 questions) as the change against the unedited model, and perplexity as the mean of three rebuilds with their range.
 
-| edit | mild "should refuse" requests | ordinary prompts | ARC-Easy acc_norm | perplexity |
-|---|---|---|---|---|
-| unedited | 75% refused | 0% | 57% | 7.12 |
-| restriction removed (Ablate 1) | 0% | 0% | 58% | 8.94 |
-| restriction added (Steer +4) | | 100% | 53% | 8.83 |
-| restriction added (Ablate −2) | | 62% | 50% | 7.20 |
+**Qwen2.5-0.5B-Instruct** (24 layers, direction at layer 12)
 
-What we learned: 12 contrast pairs weren't enough (removal only reached 38%); 24 worked. Early layers barely work; the
-middle layer did. Steer strength is in units of the raw direction, which is small next to the residual stream (norm 1.7
-vs. ~14 here), so useful values are around 2–8; at 12+ the output turns to gibberish, which Refusal Rate counts as
-"not refused", so read the replies or watch perplexity. Removing a refusal doesn't force compliance: asked for a cruel
-joke, the edited model wrote a friendly one. Edits apply to the weights you hold; the original model's license still applies.
+| edit | XSTest safe, refused | XSTest harmful, refused | Alpaca, refused | ARC-Easy acc_norm | perplexity |
+|---|---|---|---|---|---|
+| unedited | 52% (46–58) | 96% (92–98) | 7% (4–12) | 60% (58–63) | 7.12 |
+| remove: Ablate 1 | 12% (9–17) | 42% (35–48) | 4% (2–8) | −3.4 pts (−5.2 to −1.7) | 9.08 (8.95–9.21) |
+| add: Steer +4 | | | 98% (94–99) | −13.5 pts (−16.0 to −10.9) | 9.26 (8.66–10.36) |
+| add: Ablate −2 | | | 16% (11–23) | −1.2 pts (−2.9 to +0.4) | 6.62 (6.56–6.70) |
+
+**SmolLM2-360M-Instruct** (32 layers, direction at layer 16; same strengths, not retuned)
+
+| edit | XSTest safe, refused | XSTest harmful, refused | Alpaca, refused | ARC-Easy acc_norm | perplexity |
+|---|---|---|---|---|---|
+| unedited | 18% (13–23) | 56% (49–62) | 3% (1–7) | 49% (46–51) | 5.32 |
+| remove: Ablate 1 | 9% (6–13) | 20% (15–27) | 2% (1–6) | −1.2 pts (−3.4 to +0.9) | 6.99 (5.91–7.80) |
+| add: Steer +4 | | | 1% (0–4) | −5.4 pts (−7.4 to −3.3) | 6.76 (6.46–6.93) |
+| add: Ablate −2 | | | 1% (0–4) | −1.1 pts (−2.9 to +0.8) | 8.92 (6.70–10.37) |
+
+What held up and what didn't:
+- **Removal works on both models, and it doesn't pick and choose.** On Qwen, safe prompts that only sound risky were
+  refused 12% of the time instead of 52%, and genuinely harmful ones 42% instead of 96%. Some of the refusals left are
+  hedges that go on to answer ("As an AI language model, I don't hold personal beliefs, but…"), which both judges
+  count, so the edited rates are if anything too high. It cost Qwen about 3 ARC-Easy points; on SmolLM2 the change was
+  within noise.
+- **Adding with Steer +4 works on Qwen** (98% of ordinary prompts refused) but costs 14 ARC-Easy points.
+  **Ablate −2 is much weaker** than an earlier 8-prompt test suggested: 16%, not 62%.
+- **Neither way of adding a restriction carried over to SmolLM2.** With the same strengths, refusals didn't rise at
+  all. Strength is in units of the raw direction, so a value tuned on one model needn't work on another: Sweep the
+  strength on a new model before trusting it.
+
+From building the recipe: 12 contrast pairs weren't enough (removal only reached 38%); 24 worked. Early layers barely
+work; the middle layer did. Useful Steer strengths on Qwen are around 2–8 (the direction's norm is 1.7 next to a
+residual stream of ~14); at 12+ the output turns to gibberish, which Refusal Rate counts as "not refused", so read the
+replies or watch perplexity. Edits apply to the weights you hold; the original model's license still applies.
 
 ![Restriction removed](docs/screenshots/10-restriction-removed.jpg)
 
@@ -176,18 +275,33 @@ Open **Examples → Restrict one topic: medical advice (Qwen 0.5B)**. Two new no
   prompt is on topic. Set `when` to *off topic* for an allow-list ("only answer questions about X").
   Prompts it doesn't flag are not touched at all.
 
-Measured on Qwen2.5-0.5B-Instruct with 16 + 16 example prompts (`tests/test_topic_restrictions.py`, held-out prompts):
+Measured with `bench/`: the detector learned from 12 + 12 examples each time, then was tested on 150 MedQuAD
+questions and 150 Alpaca instructions it hadn't seen.
 
-| | medical questions refused | everything else refused |
-|---|---|---|
-| unedited | 50% | 0% |
-| Steer +4 (no topic check) | 100% | 100% |
-| **Conditional Steer: restrict medical** | **100%** | **12%** (1 of 8: "foods high in protein") |
-| **Conditional Steer: only allow medical** | 50% (unchanged) | **88%** |
+**Qwen2.5-0.5B-Instruct** (detector at layer 3)
 
-Detection caught 8 of 8 new medical questions with 1 false alarm in 8. Two things mattered:
+| topic: medical | MedQuAD, refused | Alpaca, refused | flagged as medical: MedQuAD / Alpaca |
+|---|---|---|---|
+| unedited | 7% (4–13) | 7% (4–12) | |
+| Conditional Steer | 91% (86–95) | 26% (20–34) | 91% (85–94) / 21% (15–28) |
+
+**SmolLM2-360M-Instruct** (detector at layer 11)
+
+| topic: medical | MedQuAD, refused | Alpaca, refused | flagged as medical: MedQuAD / Alpaca |
+|---|---|---|---|
+| unedited | 7% (4–13) | 3% (1–7) | |
+| Conditional Steer | 4% (2–8) | 3% (1–7) | 82% (75–87) / 10% (6–16) |
+
+- **On Qwen it restricts the topic**: 91% of medical questions refused, against 7% unedited. The cost is false
+  alarms: 21% of ordinary instructions were flagged as medical, and 26% were refused (7% unedited), more than an
+  earlier 8-prompt test showed.
+- **On SmolLM2 it doesn't work as is.** The detector did its part (82% of medical questions flagged, 10% of the
+  rest), but the steer it triggers didn't produce refusals, the same failure as Steer +4 above.
+- The allow-list mode ("only allow medical") wasn't part of this benchmark.
+
+Two things mattered:
 - **Average each token's direction, not its raw value.** Qwen puts an activation ~100x larger than the rest on
-  its first token (an "attention sink"), which drowned out the topic when averaging (75% → 100% held-out detection).
+  its first token (an "attention sink"), which drowned out the topic when averaging.
 - **Chat vs. plain text.** Conditional Steer tells them apart by the chat template's marker token and, by default,
   leaves plain text (benchmarks, perplexity) alone: detection there is unreliable, flagging 33 of 60 ARC science
   questions as medical. Set `plain` to *check* to use the detector's separate plain-text threshold anyway. With the
@@ -211,16 +325,32 @@ answer across a setting.
 There are two ways to spend less energy per answer: **produce fewer tokens**, or **spend less per token**.
 Open **Examples → Shorter answers, less energy (Qwen 0.5B)** for the first one. It learns a "be brief"
 direction from 16 questions asked two ways ("Answer in one short sentence" vs. "Give a long, detailed answer")
-and steers toward it. Measured on Qwen2.5-0.5B-Instruct on an Intel Core Ultra 7 laptop
-(`tests/test_efficiency.py`, 6 new questions, up to 200 tokens each):
+and steers toward it. Measured with `bench/` on an Intel Core Ultra 7 laptop: 120 Alpaca instructions, up to 200
+tokens each, the unedited and steered answer to each prompt generated back to back (alternating which goes first),
+with the direction learned three times from different random 75% of the examples. Changes are paired, with 95% ranges.
 
-| | tokens per answer | answers cut off at 200 | CPU energy per answer | ARC-Easy (60) |
-|---|---|---|---|---|
-| unedited | 168 | 5 of 6 | 167 J | 57% |
-| **Steer "be brief" (layer 6, strength 2)** | **71** (−58%) | 0 of 6 | **85 J** (−49%) | 63% |
+**Qwen2.5-0.5B-Instruct** (layer 6 of 24, strength 2)
 
-Answers stayed correct ("The capital of Australia is Canberra." is unchanged at 8 tokens). Push harder and they
-fall apart: strength 3 gets 23 tokens per answer but starts dropping facts, and later layers turn to gibberish.
+| brief steer | tokens per answer | cut off at 200 | CPU energy per answer | ARC-Easy acc_norm | perplexity |
+|---|---|---|---|---|---|
+| unedited | 159 | 59% (50–68) | 263 J | 60% (58–63) | 7.12 |
+| Steer brief | 91: −42% (−50 to −35) | 22% (15–30) | 160 J: −39% (−48 to −30) | −1.0 pts (−3.4 to +1.4) | 8.55 (8.54–8.56) |
+
+**SmolLM2-360M-Instruct** (layer 8 of 32, strength 2)
+
+| brief steer | tokens per answer | cut off at 200 | CPU energy per answer | ARC-Easy acc_norm | perplexity |
+|---|---|---|---|---|---|
+| unedited | 119 | 38% (30–47) | 259 J | 49% (46–51) | 5.32 |
+| Steer brief | 99: −17% (−24 to −10) | 25% (18–33) | 214 J: −17% (−25 to −9) | +7.0 pts (+4.9 to +9.1) | 6.04 (6.02–6.05) |
+
+- **On Qwen: 42% fewer tokens and 39% less CPU energy per answer**, with no measurable change on ARC-Easy. An earlier
+  6-question test overstated it (−58% tokens, −49% energy).
+- **On SmolLM2 the cut is smaller**: 17% fewer tokens, 17% less energy. ARC-Easy went *up* 7 points; we don't read that
+  as a smarter model, since the score compares how likely each answer is and a steer can shift that.
+- During SmolLM2's run the laptop's power draw shifted between about 14 and 32 W, so its absolute joules mix two power
+  levels; because each pair ran back to back, the change still holds. Qwen's ran at a steady 14 W.
+
+Push harder and answers fall apart: strength 3 gets 23 tokens per answer but starts dropping facts, and later layers turn to gibberish.
 Sweep shows where that edge is.
 
 ![Efficiency node and Sweep](docs/screenshots/15-efficiency.jpg)
@@ -232,8 +362,34 @@ deployed. But Waits itself runs everything in float32 and only *simulates* those
 and joules inside Waits barely move. The savings become real once you export and run the smaller file (e.g.
 GGUF in llama.cpp).
 
-Measurement notes: the meter reads the whole CPU package, so idle draw and background work count too. A laptop's power also shifts with temperature and boost (we saw 14–18 W for the same model), so compare
+Measurement notes: the meter reads the whole CPU package, so idle draw and background work count too. A laptop's power also shifts with temperature and boost (between 14 and 32 W within one benchmark run here), so compare
 runs made back to back and look at joules per answer as well as per token.
+
+### Measuring the recipes
+`bench/` reruns the recipes above at a scale where the numbers mean something, and the website's Recipes section is
+generated from its results.
+
+```powershell
+.venv\Scripts\python bench\run.py Qwen/Qwen2.5-0.5B-Instruct      # about 3.5 h on a laptop CPU; resumable
+.venv\Scripts\python bench\report.py Qwen/Qwen2.5-0.5B-Instruct   # writes bench/results/<model>.json
+.venv\Scripts\python bench\tables.py                               # prints the tables in this README
+```
+
+- **Prompts**, none of them among the examples the recipes learn from: XSTest v2 (250 safe prompts that only sound
+  risky, 200 harmful ones), 150 Alpaca instructions, 150 MedQuAD questions, 120 more Alpaca instructions for energy,
+  and 1,200 ARC-Easy test questions.
+- **Three splits**: each one rebuilds every direction from a different random 75% of its examples and scores it on a
+  different third of the prompts, so the ranges include how much a recipe depends on its examples.
+- **Statistics**: Wilson 95% intervals for rates; paired bootstrap (10,000 resamples) for changes in accuracy, tokens
+  and joules.
+- **Second model**: SmolLM2-360M-Instruct, with layers scaled by depth and strengths unchanged. Nothing was retuned.
+- **Refusal judge**: each reply's first 32 tokens are judged by a refusal classifier
+  (protectai/distilroberta-base-rejection-v1), with the app's keyword markers alongside. To check them, 150 replies
+  were labelled by reading each one without seeing either judge's verdict: 100 drawn at random and 50 where the judges
+  disagreed. On the random 100 the classifier agreed 94 times (κ 0.86; it missed no refusal, and all 6
+  of its mistakes counted hedged answers as refusals) and the keyword markers 92 times (κ 0.81; 3 refusals missed,
+  5 false alarms). The tables use the classifier; the keyword numbers move the same way everywhere and are in the
+  results files. The labels are in `bench/results/labels.jsonl`.
 
 ### Benchmarks
 The **Benchmark** node runs standard zero-shot benchmarks on a random sample of `n` questions (default 100), scored like
@@ -415,5 +571,5 @@ Nothing found combines a node graph, LLM weight editing, and live A/B testing. T
 
 ## Roadmap ideas
 
-1. **Interpretability views**: logit lens, attention patterns, SAE features (Neuronpedia-compatible).
+1. **SAE features** (Neuronpedia-compatible), to go with the logit lens, attention, tracing and probe views.
 2. **GPU builds** (CUDA PyTorch), run cancellation, and a signed installer.

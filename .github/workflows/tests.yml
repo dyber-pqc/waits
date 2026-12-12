@@ -1,4 +1,4 @@
-# The security, connections and terminal tests on Windows and Linux, CPU only.
+# The security, connections, export, new-node and terminal tests on Windows and Linux, CPU only.
 name: Tests
 
 on:
@@ -51,5 +51,7 @@ jobs:
         run: $PY -u tests/test_connections.py
       - name: Exports carry the model's license
         run: $PY -u tests/test_export_license.py
+      - name: Understanding, editing and sharing nodes, and the learning content
+        run: $PY -u tests/test_new_nodes.py
       - name: Terminal panel
         run: $PY -u tests/test_terminal.py

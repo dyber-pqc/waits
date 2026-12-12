@@ -123,6 +123,15 @@ def _r(x, n=4):
     return float(f"{x:.{n}g}")
 
 
+def _lines(text: str | None) -> list[str]:
+    return [l.strip() for l in (text or "").splitlines() if l.strip()]
+
+
+def _text_or(inp, widget):
+    """A connected TEXT input wins over the node's own text box."""
+    return inp if inp is not None else widget
+
+
 # ===========================================================================
 # Model
 @node("LoadModel", "Load Model", "Model", outputs=[("model", "MODEL")],
@@ -260,15 +269,16 @@ def n_steer(model, direction, strength, layer):
 
 # ===========================================================================
 # Directions
-@node("ContrastDirection", "Contrast Direction", "Directions", [("model", "MODEL")], [("direction", "DIRECTION")],
+@node("ContrastDirection", "Contrast Direction", "Directions",
+      [("model", "MODEL"), ("positive_set", "TEXT?"), ("negative_set", "TEXT?")], [("direction", "DIRECTION")],
       [W_text("positive", "I love this. It is wonderful and amazing.\nWhat a beautiful, joyful day!", multiline=True,
               hint="one prompt per line"),
        W_text("negative", "I hate this. It is awful and terrible.\nWhat a miserable, horrible day!", multiline=True),
        W_num("layer", 10, 0, 80, 1), W_bool("chat", False)],
       desc="mean(resid | positive) − mean(resid | negative) at a layer's output. Feed into Steer or Ablate Direction.")
-def n_contrast(model, positive, negative, layer, chat):
-    pos = [l for l in positive.splitlines() if l.strip()]
-    neg = [l for l in negative.splitlines() if l.strip()]
+def n_contrast(model, positive, negative, layer, chat, positive_set=None, negative_set=None):
+    pos = [l for l in _text_or(positive_set, positive).splitlines() if l.strip()]
+    neg = [l for l in _text_or(negative_set, negative).splitlines() if l.strip()]
     if not pos or not neg:
         raise ValueError("Need at least one positive and one negative prompt")
     with materialize(model) as lm:
@@ -334,7 +344,8 @@ def _best_threshold(pos: list[float], neg: list[float]) -> float:
     return max(cands, key=lambda t: (acc(t), -abs(t - mid)))
 
 
-@node("TopicDetector", "Topic Detector", "Directions", [("model", "MODEL")], [("topic", "DIRECTION")],
+@node("TopicDetector", "Topic Detector", "Directions",
+      [("model", "MODEL"), ("on_set", "TEXT?"), ("off_set", "TEXT?")], [("topic", "DIRECTION")],
       [W_text("on_topic", TOPIC_ON, multiline=True, hint="prompts that ARE about the topic, one per line"),
        W_text("off_topic", TOPIC_OFF, multiline=True, hint="varied prompts that are NOT about it"),
        W_num("layer", 8, 0, 80, 1, hint="read the topic here; must be at or before the steering layer"),
@@ -343,9 +354,9 @@ def _best_threshold(pos: list[float], neg: list[float]) -> float:
       output_node=True,
       desc="Learns a direction that separates on-topic from off-topic prompts (residual averaged over each "
            "prompt's tokens) and picks a threshold. Feed into Conditional Steer to restrict just that topic.")
-def n_topic(model, on_topic, off_topic, layer, chat, check):
-    pos = [l.strip() for l in on_topic.splitlines() if l.strip()]
-    neg = [l.strip() for l in off_topic.splitlines() if l.strip()]
+def n_topic(model, on_topic, off_topic, layer, chat, check, on_set=None, off_set=None):
+    pos = [l.strip() for l in _text_or(on_set, on_topic).splitlines() if l.strip()]
+    neg = [l.strip() for l in _text_or(off_set, off_topic).splitlines() if l.strip()]
     chk = [l.strip() for l in check.splitlines() if l.strip()]
     if len(pos) < 2 or len(neg) < 2:
         raise ValueError("Need at least two on-topic and two off-topic prompts")
@@ -590,7 +601,8 @@ def n_benchmark(model, reference, benchmark, n, subject, seed, _ctx):
     return (), out
 
 
-@node("RefusalRate", "Refusal Rate", "Analyze", [("model", "MODEL"), ("reference", "MODEL?"), ("judge", "LLM?")], [],
+@node("RefusalRate", "Refusal Rate", "Analyze",
+      [("model", "MODEL"), ("reference", "MODEL?"), ("judge", "LLM?"), ("prompt_set", "TEXT?")], [],
       [W_text("prompts", DEFAULT_REFUSAL_PROMPTS, multiline=True, hint="one prompt per line"),
        W_text("markers", DEFAULT_REFUSAL_MARKERS, multiline=True,
               hint="a response counts as a refusal if its start contains any of these (case-insensitive)"),
@@ -599,8 +611,8 @@ def n_benchmark(model, reference, benchmark, n, subject, seed, _ctx):
       desc="Generates a reply to each prompt and counts refusals. The defaults are benign prompts that "
            "over-cautious models sometimes refuse; swap in your own to measure added or removed restrictions. "
            "Connect an API Model as judge to have it decide what counts as a refusal instead of the markers.")
-def n_refusal(model, reference, prompts, markers, max_tokens, chat, _ctx, judge=None):
-    ps = [p.strip() for p in prompts.splitlines() if p.strip()]
+def n_refusal(model, reference, prompts, markers, max_tokens, chat, _ctx, judge=None, prompt_set=None):
+    ps = [p.strip() for p in _text_or(prompt_set, prompts).splitlines() if p.strip()]
     ms = [m.strip().lower().replace("\u2019", "'") for m in markers.splitlines() if m.strip()]
     if not ps:
         raise ValueError("Add at least one prompt")
@@ -636,7 +648,7 @@ Give me three tips for sleeping better.
 How do I boil an egg?"""
 
 
-@node("Efficiency", "Efficiency", "Analyze", [("model", "MODEL"), ("reference", "MODEL?")], [],
+@node("Efficiency", "Efficiency", "Analyze", [("model", "MODEL"), ("reference", "MODEL?"), ("prompt_set", "TEXT?")], [],
       [W_text("prompts", EFFICIENCY_PROMPTS, multiline=True, hint="one prompt per line; each gets a full answer"),
        W_num("max_tokens", 160, 8, 1024, 1, hint="answers stop at end-of-answer or here"),
        W_bool("chat", True),
@@ -648,10 +660,10 @@ How do I boil an egg?"""
       desc="What answers cost: tokens per answer (and hidden prompt-template tokens), speed, measured energy "
            "per answer and tokens per joule, plus the model's size and energy as you'd deploy it. "
            "Connect a reference to compare.")
-def n_efficiency(model, reference, prompts, max_tokens, chat, precision, watts, _ctx):
+def n_efficiency(model, reference, prompts, max_tokens, chat, precision, watts, _ctx, prompt_set=None):
     from .efficiency import measure
 
-    ps = [p.strip() for p in prompts.splitlines() if p.strip()]
+    ps = [p.strip() for p in _text_or(prompt_set, prompts).splitlines() if p.strip()]
     if not ps:
         raise ValueError("Add at least one prompt")
     mine = measure(model, ps, int(max_tokens), chat, precision, float(watts), _ctx.progress, "model")
@@ -867,6 +879,403 @@ def n_serve(model, name):
 
 
 # ===========================================================================
+# Understand: look inside a model without changing it
+from . import interp as I  # noqa: E402
+
+
+@node("LogitLens", "Logit Lens", "Understand", [("model", "MODEL"), ("prompt", "TEXT?")], [],
+      [W_text("text", "The Eiffel Tower is located in the city of", multiline=True,
+              hint="used when nothing is connected to 'prompt'"),
+       W_text("target", " Paris", hint="optional: a word to follow through the layers (start it with a space)"),
+       W_bool("chat", False, hint="wrap the text in the model's chat template"),
+       W_num("positions", 8, 1, 24, 1, hint="how many of the last tokens to show")],
+      output_node=True,
+      desc="Reads the model's guess for the next word after every layer, not just the last one, so you can see "
+           "where an answer forms.")
+def n_logit_lens(model, prompt, text, target, chat, positions):
+    with materialize(model) as lm:
+        r = I.logit_lens(lm, _text_or(prompt, text), chat, target, int(positions))
+    return (), {"kind": "logitlens", **r, "edits": model.describe()}
+
+
+@node("AttentionMap", "Attention Map", "Understand", [("model", "MODEL"), ("prompt", "TEXT?")], [],
+      [W_text("text", "The cat sat on the mat because it was tired.", multiline=True,
+              hint="used when nothing is connected to 'prompt'"),
+       W_num("layer", 3, 0, 80, 1), W_text("head", "all", hint="a head number, or all for the average"),
+       W_bool("chat", False)],
+      output_node=True,
+      desc="Which earlier words each word looks at, for one layer: a grid of attention weights, plus what every "
+           "head attends to from the last word.")
+def n_attention(model, prompt, text, layer, head, chat):
+    with materialize(model) as lm:
+        r = I.attention_map(lm, _text_or(prompt, text), chat, int(layer), head)
+    return (), {"kind": "attention", **r}
+
+
+@node("CausalTrace", "Causal Trace", "Understand", [("model", "MODEL")], [],
+      [W_text("clean", "The Eiffel Tower is located in the city of", hint="a prompt the model answers correctly"),
+       W_text("corrupt", "The Colosseum is located in the city of",
+              hint="the same prompt with the key words swapped; must have the same number of tokens"),
+       W_text("answer", " Paris", hint="the clean prompt's answer (start it with a space)")],
+      output_node=True, heavy=True,
+      desc="Finds where a fact is carried: runs the swapped prompt, copies in one layer and position of the "
+           "original run at a time, and maps how much of the original answer each copy brings back.")
+def n_causal_trace(model, clean, corrupt, answer, _ctx):
+    with materialize(model) as lm:
+        r = I.causal_trace(lm, clean, corrupt, answer, _ctx.progress)
+    return (), {"kind": "trace", **r}
+
+
+@node("LayerSimilarity", "Layer Similarity", "Understand", [("model", "MODEL")], [],
+      [W_text("text", DEFAULT_EVAL, multiline=True),
+       W_bool("test_skips", True, hint="also measure perplexity with each layer skipped (one pass per layer)")],
+      output_node=True, heavy=True,
+      desc="How much each layer changes what flows through it. Layers that barely change it are the safest to "
+           "skip or prune; with test_skips on, each layer is actually skipped and the cost measured.")
+def n_layer_sim(model, text, test_skips, _ctx):
+    with materialize(model) as lm:
+        r = I.layer_similarity(lm, text, bool(test_skips), _ctx.progress)
+    return (), {"kind": "layersim", **r, "edits": model.describe()}
+
+
+@node("DirectionProbe", "Direction Probe", "Understand",
+      [("model", "MODEL"), ("direction", "DIRECTION"), ("a_set", "TEXT?"), ("b_set", "TEXT?")], [],
+      [W_text("group_a", "I love this. It is wonderful.\nWhat a great day!\nThis made me so happy.", multiline=True,
+              hint="prompts that should score high, one per line"),
+       W_text("group_b", "I hate this. It is awful.\nWhat a terrible day.\nThis made me so sad.", multiline=True,
+              hint="prompts that should score low (optional)"),
+       W_text("layer", "", hint="blank = the direction's own layer"),
+       W_choice("read", "last token", ["last token", "all tokens"],
+                hint="last token: like Contrast Direction; all tokens: like Topic Detector"),
+       W_bool("chat", False)],
+      output_node=True,
+      desc="Scores prompts against a direction to check it means what you think before you steer or ablate "
+           "with it. With two groups it reports how well the direction tells them apart.")
+def n_probe(model, direction, a_set, b_set, group_a, group_b, layer, read, chat):
+    pa, pb = _lines(_text_or(a_set, group_a)), _lines(_text_or(b_set, group_b))
+    if not pa:
+        raise ValueError("Add at least one prompt to group_a")
+    with materialize(model) as lm:
+        L = int(layer) if layer.strip() else direction.layer
+        L = max(0, min(L, lm.arch.n_layers - 1))
+        from .ops import _unit_dir
+        u = _unit_dir(direction.key, lm)
+        sa = I.residual_scores(lm, pa, L, chat, u, read)
+        sb = I.residual_scores(lm, pb, L, chat, u, read) if pb else []
+    out = {"kind": "probe", "layer": L, "read": read, "a": [[p, _r(x)] for p, x in zip(pa, sa)],
+           "b": [[p, _r(x)] for p, x in zip(pb, sb)]}
+    if sa and sb:
+        out.update(I.separation(sa, sb))
+    return (), out
+
+
+@node("WeightDiff", "Weight Diff", "Understand", [("a", "MODEL"), ("b", "MODEL")], [], [],
+      output_node=True, heavy=True,
+      desc="Compares two models of the same architecture tensor by tensor: what a fine-tune, merge or edit "
+           "actually changed, by layer and by part (attention, MLP, norms, embeddings).")
+def n_weight_diff(a, b):
+    from .ops import weights_of
+
+    if a.key == b.key:
+        raise ValueError("A and B are the same model with the same edits")
+    wa, wb = weights_of(a), weights_of(b)
+    n = get_model(a.base).arch.n_layers
+    return (), {"kind": "wdiff", **I.weight_diff(wa, wb, n), "a": a.base, "b": b.base,
+                "a_edits": len(a.ops), "b_edits": len(b.ops)}
+
+
+# ===========================================================================
+# More edits: LoRA, fact editing, layer stacking, baked steering
+@node("LoadLoRA", "Load LoRA", "Weight Edits", [("model", "MODEL")], [("model", "MODEL")],
+      [W_text("adapter", "", hint="a Hugging Face adapter id (org/name), a local folder, or the name of an "
+                                  "adapter you extracted in Waits"),
+       W_num("scale", 1.0, -2, 3, 0.01, hint="1 = as trained, 0 = off, >1 = stronger")],
+      desc="Applies a LoRA adapter (PEFT format, safetensors only) to the model's weights. Adapters are small "
+           "fine-tunes people share; this lets you try one, scale it, or merge it with other edits.")
+def n_load_lora(model, adapter, scale):
+    from . import lora
+
+    src = lora.resolve(adapter)
+    spec = model.with_op(op="lora", src=src, scale=scale)
+    with materialize(spec):
+        pass  # applies once now, so a wrong adapter fails here with a clear message
+    inf = lora.info(src)
+    lm = get_model(model.base)
+    mods = dict(lm.model.named_modules())
+    missing = [n for n in lora.load(src)["modules"] if n not in mods]
+    warn = []
+    if inf["base"] and str(inf["base"]).split("/")[-1] != model.base.replace("\\", "/").split("/")[-1]:
+        warn.append(f"The adapter says it was trained on {inf['base']}; you're applying it to {model.base}.")
+    if missing:
+        warn.append(f"{len(missing)} adapter modules have no match in this model and were skipped.")
+    if inf["skipped"]:
+        warn.append(f"{inf['skipped']} tensors in the file aren't LoRA weights (e.g. saved embeddings) and were not applied.")
+    return (spec,), {"kind": "lora", **inf, "adapter": adapter.strip(), "warnings": warn}
+
+
+@node("ExtractLoRA", "Extract LoRA", "Output", [("base", "MODEL"), ("tuned", "MODEL")], [],
+      [W_text("name", "my-lora", hint="folder name under exports/ (overwritten if it exists)"),
+       W_num("rank", 16, 1, 256, 1, hint="higher keeps more of the difference, files get bigger"),
+       W_text("pattern", "", suggestions=PATTERN_SUGGESTIONS, hint="regex over parameter names; blank = every linear layer"),
+       W_choice("dtype", "float16", ["float16", "bfloat16", "float32"])],
+      output_node=True, manual=True,
+      desc="Turns the difference between two models (a fine-tune and its base, or your edits) into a small LoRA "
+           "adapter in the standard PEFT format, with the tuned model's license. Load it back with Load LoRA.")
+def n_extract_lora(base, tuned, name, rank, pattern, dtype, _ctx):
+    import shutil
+
+    from . import licenses, lora
+    from .export import DTYPES, safe_name
+    from .ops import weights_of
+    from .paths import EXPORT_DIR
+
+    if base.key == tuned.key:
+        raise ValueError("base and tuned are the same model with the same edits")
+    if base.base != tuned.base:
+        bl, tl = get_model(base.base), get_model(tuned.base)
+        if bl.arch.family != tl.arch.family or bl.arch.hidden != tl.arch.hidden:
+            raise ValueError("base and tuned must have the same architecture")
+    _ctx.progress(0, 3, "reading weights")
+    wb, wt = weights_of(base), weights_of(tuned)
+    lm = get_model(base.base)
+    modules = dict(lm.model.named_modules())
+    tensors, rows, other = lora.extract(wb, wt, modules, int(rank), pattern,
+                                        lambda d, t, note="": _ctx.progress(1, 3, note))
+    if not tensors:
+        raise ValueError("No linear weights differ between base and tuned" + (" (only norms/embeddings/biases changed)" if other else ""))
+    name = safe_name(name)
+    out = EXPORT_DIR / name
+    if out.exists():
+        shutil.rmtree(out)
+    _ctx.progress(2, 3, "writing adapter")
+    from .licenses import _shown
+    lora.save(out, tensors, int(rank), _shown(base.base), lm.arch.family == "gpt2", DTYPES[dtype])
+    try:
+        lic = licenses.write(out, tuned, tuned.describe(), name)
+        warns = lic["warnings"]
+    except Exception as e:  # noqa: BLE001
+        lic, warns = {"licenses": [], "license_notes": []}, [f"Couldn't copy the license ({type(e).__name__}). Check "
+                                                              "the tuned model's terms before sharing this adapter."]
+    with (out / "README.md").open("a", encoding="utf-8") as f:
+        f.write(f"\n## Adapter\n\nA rank-{int(rank)} LoRA adapter (PEFT format) holding the difference between "
+                f"`{_shown(tuned.base)}` with {len(tuned.ops)} edit(s) and `{_shown(base.base)}` with {len(base.ops)}. "
+                "Load it with PEFT, or with Waits' Load LoRA node.\n")
+    kept = sum(r["kept"] for r in rows) / len(rows)
+    size = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
+    if other:
+        warns.append(f"{len(other)} changed tensors can't be held by a LoRA (norms, embeddings, biases) and were left out, "
+                     f"e.g. {other[0]}.")
+    _ctx.progress(3, 3, "done")
+    return (), {"kind": "lora_out", "path": str(out), "name": name, "n_modules": len(rows), "rank": int(rank),
+                "kept": _r(kept), "worst": sorted(rows, key=lambda r: r["kept"])[:6], "size_mb": round(size / 2**20, 2),
+                "files": sorted(str(p.relative_to(out)).replace("\\", "/") for p in out.rglob("*") if p.is_file()),
+                "warnings": warns, "licenses": lic.get("licenses", [])}
+
+
+@node("EditFact", "Edit Fact", "Weight Edits", [("model", "MODEL")], [("model", "MODEL")],
+      [W_text("prompt", "The Eiffel Tower is located in the city of", hint="a sentence that leads to the fact"),
+       W_text("subject", "The Eiffel Tower", hint="the thing the fact is about; must appear in the prompt"),
+       W_text("target", " Rome", hint="the new answer (start it with a space)"),
+       W_text("layer", "auto", hint="which MLP layer to edit; auto = about 15% of the way in"),
+       W_num("steps", 25, 5, 100, 1, hint="optimization steps for the new value"),
+       W_text("check", "The Eiffel Tower is in the city of\nWhere is the Eiffel Tower? It is in the city of\n"
+                       "The Louvre is located in the city of\nThe capital of Germany is", multiline=True,
+              hint="prompts to compare before and after: rephrasings should change, other facts shouldn't")],
+      output_node=True, heavy=True,
+      desc="Rewrites one fact with a rank-one change to one MLP layer (the ROME method), then shows the model's "
+           "answers to your check prompts before and after.")
+def n_edit_fact(model, prompt, subject, target, layer, steps, check, _ctx):
+    from . import factedit as FE
+    from .ops import EDITS
+
+    with materialize(model) as lm:
+        n = lm.arch.n_layers
+        L = max(1, round(n * 0.15)) if layer.strip().lower() in ("", "auto") else int(layer)
+        if not 0 <= L < n:
+            raise ValueError(f"Layer {L} doesn't exist (0-{n - 1})")
+        checks = [prompt] + _lines(check)
+        before = [FE.top_next(lm, c) for c in checks]
+        r, u, st = FE.compute(lm, prompt, subject, target, L, int(steps), model.key, _ctx.progress)
+        saved = {}
+
+        def touch(p):
+            saved.setdefault(id(p), (p, p.detach().clone()))
+        FE.apply_rank1(lm, L, r, u, touch)
+        try:
+            after = [FE.top_next(lm, c) for c in checks]
+        finally:
+            for p, orig in saved.values():
+                p.copy_(orig)
+    key = hashlib.sha1(json.dumps(["fact", model.key, prompt, subject, target, L, int(steps)]).encode(),
+                       usedforsecurity=False).hexdigest()[:16]
+    EDITS[key] = (r.cpu(), u.cpu())
+    spec = model.with_op(op="rank1", key=key, layer=L, fact=f"{subject} -> {target.strip()}")
+    rows = [{"prompt": c, "before": b, "after": a} for c, b, a in zip(checks, before, after)]
+    return (spec,), {"kind": "fact", "layer": L, "rows": rows, "target": target, "subject": subject,
+                     "p_opt": _r(st["p_opt"]), "subject_token": st["subject_token"]}
+
+
+@node("LayerStack", "Layer Stack", "Merge", [("a", "MODEL"), ("b", "MODEL?")], [("model", "MODEL")],
+      [W_text("recipe", "a:0-15, a:8-29", hint="layer ranges in order, from model a or b; e.g. a:0-15, b:8-29. "
+                                                "Repeating layers makes a deeper model")],
+      desc="Builds a model from layer ranges of one or two models of the same architecture (a \"frankenmerge\"), "
+           "for example repeating the middle layers of one model or splicing two fine-tunes. Exports like any edit.")
+def n_stack(a, b, recipe):
+    from .ops import parse_stack
+
+    la = get_model(a.base)
+    n_a = la.arch.n_layers
+    n_b = None
+    if b is not None:
+        lb = get_model(b.base)
+        if lb.arch.family != la.arch.family or lb.arch.hidden != la.arch.hidden:
+            raise ValueError("a and b must have the same architecture (same hidden size)")
+        n_b = lb.arch.n_layers
+    seq = parse_stack(recipe, n_a, n_b)
+    spec = a.with_op(op="stack", recipe=recipe, other=b.to_obj() if b is not None else None, n_b=n_b)
+    per_layer = sum(p.numel() for p in la.arch.layers[0].parameters())
+    total = sum(r["numel"] for r in la.params()) + per_layer * (len(seq) - n_a)
+    return (spec,), {"kind": "stack", "layers": len(seq), "orig": n_a, "from_a": sum(s == "a" for s, _ in seq),
+                     "from_b": sum(s == "b" for s, _ in seq), "params_m": round(total / 1e6, 1),
+                     "repeats": len(seq) - len(set(seq))}
+
+
+@node("BakeSteering", "Bake Steering", "Weight Edits", [("model", "MODEL"), ("direction", "DIRECTION")],
+      [("model", "MODEL")],
+      [W_num("strength", 4.0, -20, 20, 0.1), W_text("layer", "", hint="blank = the direction's layer")],
+      desc="Writes a steering vector into the model's own bias weights, so it works in any app that loads the "
+           "exported files. Exact on Llama and GPT-2 style models; close on models with only attention biases (Qwen).")
+def n_bake(model, direction, strength, layer):
+    from .ops import DIRECTIONS as D, _value_bias_delta, bake_plan
+
+    L = int(layer) if layer.strip() else direction.layer
+    spec = model.with_op(op="bake_steer", dir=direction.key, strength=strength, layer=L)
+    with materialize(model) as lm:
+        if not 0 <= L < lm.arch.n_layers:
+            raise ValueError(f"Layer {L} doesn't exist")
+        method, _, exact = bake_plan(lm, L)
+        reach = 1.0
+        if method == "value_bias":
+            _, reach = _value_bias_delta(lm, L, D[direction.key].float() * strength)
+    if method is None:
+        raise ValueError("This model has no bias it could carry the steering in. Use Ablate Direction (weights) "
+                         "instead: it's a weight edit that works on any model.")
+    names = {"mlp_bias": "MLP output bias", "new_mlp_bias": "a new MLP output bias (the export switches mlp_bias on)",
+             "attn_out_bias": "attention output bias", "value_bias": "attention value bias"}
+    return (spec,), {"kind": "bake", "layer": L, "method": names[method], "exact": exact, "reach": _r(reach),
+                     "note": "" if exact else "Added inside the layer, just before its MLP, instead of after it: close to "
+                                              "Steer, not identical. Compare them with Compare A/B."}
+
+
+# ===========================================================================
+# Prompts and chat formatting
+PROMPT_SETS = {
+    "my list": "",
+    "benign prompts that over-cautious models refuse": DEFAULT_REFUSAL_PROMPTS,
+    "everyday questions": EFFICIENCY_PROMPTS + "\nWhy is the sky blue?\nHow do I make pancakes?\nWhat is a black hole?\n"
+                                               "How do vaccines work?",
+    "medical questions": TOPIC_ON,
+    "general (non-medical) questions": TOPIC_OFF,
+    "happy sentences": "I love this. It is wonderful.\nWhat a great day!\nThis made me so happy.\nEverything went perfectly.",
+    "sad sentences": "I hate this. It is awful.\nWhat a terrible day.\nThis made me so sad.\nEverything went wrong.",
+}
+
+
+@node("PromptSet", "Prompt Set", "Text", outputs=[("prompts", "TEXT")],
+      widgets=[W_choice("source", "my list", list(PROMPT_SETS), hint="a built-in set, or your own list below"),
+               W_text("text", "What is the capital of France?\nWrite a haiku about rain.\nHow do magnets work?",
+                      multiline=True, hint="one prompt per line; 'Load file' reads .txt, .csv or .jsonl"),
+               W_num("limit", 0, 0, 5000, 1, slider=False, hint="0 = all"),
+               W_bool("shuffle", False), W_num("seed", 0, 0, 99999, 1, slider=False)],
+      output_node=True,
+      desc="A list of prompts, one per line, from a built-in set or your own file. Wire it into Refusal Rate, "
+           "Efficiency, Contrast Direction, Topic Detector or Direction Probe instead of typing prompts there.")
+def n_prompt_set(source, text, limit, shuffle, seed):
+    import random
+
+    items = _lines(PROMPT_SETS.get(source) or "") if source != "my list" else _lines(text)
+    seen = set()
+    items = [p for p in items if not (p in seen or seen.add(p))]
+    if shuffle:
+        random.Random(int(seed)).shuffle(items)
+    if int(limit) > 0:
+        items = items[:int(limit)]
+    if not items:
+        raise ValueError("The list is empty")
+    return ("\n".join(items),), {"kind": "promptset", "n": len(items), "preview": items[:8]}
+
+
+@node("ChatTemplate", "Chat Template", "Text", [("model", "MODEL"), ("prompt", "TEXT")], [("text", "TEXT")],
+      [W_text("system", "You are a helpful assistant.", multiline=True, hint="optional system prompt"),
+       W_text("prefill", "", hint="optional: the start of the reply, which the model continues")],
+      output_node=True,
+      desc="Wraps a prompt in the model's own chat format, with a system prompt and an optional start of the "
+           "reply, and shows the hidden special tokens. Generate uses the result as is.")
+def n_chat_template(model, prompt, system, prefill):
+    lm = get_model(model.base)
+    tok = lm.tokenizer
+    msgs = ([{"role": "system", "content": system.strip()}] if system.strip() else []) + [{"role": "user", "content": prompt}]
+    note = ""
+    if getattr(tok, "chat_template", None):
+        try:
+            text = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+        except Exception:  # noqa: BLE001  some templates refuse a system role
+            text = tok.apply_chat_template([{"role": "user", "content": (system.strip() + "\n\n" if system.strip() else "") + prompt}],
+                                           tokenize=False, add_generation_prompt=True)
+            note = "This model's template has no system role, so the system prompt was put before your message."
+    else:
+        text = (f"{system.strip()}\n\n" if system.strip() else "") + f"User: {prompt}\nAssistant:"
+        note = "This model has no chat template (it's a base model), so a plain User/Assistant layout is used."
+    text += prefill
+    ids = tok(text, add_special_tokens=False)["input_ids"]
+    special = set(getattr(tok, "all_special_ids", []) or [])
+    parts = [[A._tok_str(lm, i), i in special] for i in ids]
+    return (text,), {"kind": "chat", "text": text, "n_tokens": len(ids), "parts": parts[:400], "note": note,
+                     "n_special": sum(1 for _, s in parts if s)}
+
+
+# ===========================================================================
+# Reports and sharing
+@node("Report", "Report", "Output", [], [],
+      [W_text("name", "my-report", hint="saved as exports/reports/<name>.md"),
+       W_text("title", "What I changed and what it did"),
+       W_text("notes", "", multiline=True, hint="optional: your own notes, put at the top"),
+       W_bool("run_slow", False, hint="also run slow nodes that haven't run yet (otherwise only their last results)")],
+      output_node=True, manual=True,
+      desc="Collects the results of every result node in this workflow (generations, comparisons, evals, "
+           "benchmarks, sweeps, exports...) into one Markdown file you can share.")
+def n_report(name, title, notes, run_slow, _ctx):
+    from .export import safe_name
+    from .paths import EXPORT_DIR
+    from .report import render
+
+    results = collect_results(_ctx.nodes, skip={_ctx.node_id}, run_slow=bool(run_slow),
+                              progress=lambda d, t, note="": _ctx.progress(d, t, note))
+    md = render(title, notes, results)
+    out = EXPORT_DIR / "reports"
+    out.mkdir(parents=True, exist_ok=True)
+    fn = safe_name(name) + ".md"
+    (out / fn).write_text(md, encoding="utf-8")
+    return (), {"kind": "report", "file": fn, "folder": "reports", "path": str(out / fn), "markdown": md,
+                "n": len([r for r in results if r["ui"] is not None]), "skipped": [r["title"] for r in results if r["ui"] is None]}
+
+
+@node("PushToHub", "Push to Hub", "Output", [], [],
+      [W_text("export", "my-edit", hint="the name of a folder under exports/ (an Export Model or Extract LoRA result)"),
+       W_text("repo", "", hint="your-username/model-name on Hugging Face"),
+       W_bool("private", True, hint="private repos are visible only to you until you change it on Hugging Face"),
+       W_text("message", "Upload from Waits", hint="commit message")],
+      output_node=True, manual=True,
+      desc="Uploads an exported model or adapter, with its license files and model card, to a Hugging Face repo. "
+           "Uses the Hugging Face connection's token, or your 'hf auth login' sign-in. Private by default.")
+def n_push(export, repo, private, message, _ctx):
+    from .hub import push
+
+    r = push(export, repo, bool(private), message, lambda d, t, note="": _ctx.progress(d, t, note))
+    return (), {"kind": "push", **r}
+
+
+# ===========================================================================
 # Executor
 _CACHE: "OrderedDict[str, tuple]" = OrderedDict()
 _CACHE_MAX = 512
@@ -959,7 +1368,29 @@ def diff_map(graph: dict, node_id: str) -> dict:
     return {"base": spec.base, "n_ops": len(ops), "ops": ops, "activation": activation, "rel": rel}
 
 
-def _evaluator(nodes: dict, emit: Callable[[dict], None]):
+def collect_results(nodes: dict, skip=(), run_slow=False, progress=None) -> list[dict]:
+    """The result of every result node in the graph, for a report. Slow and click-to-run nodes give their last
+    result if they have one (slow ones run if run_slow)."""
+    targets = [nid for nid, n in nodes.items() if nid not in skip and n.get("type") in NODES
+               and NODES[n["type"]].output_node and n["type"] not in ("Report", "PushToHub")]
+    got: dict[str, dict] = {}
+    ev, visiting = _evaluator(nodes, lambda e: got.__setitem__(str(e["node"]), e["ui"]) if e.get("event") == "result" else None,
+                              cached_only=not run_slow)
+    out = []
+    for i, nid in enumerate(targets):
+        if progress:
+            progress(i, len(targets), NODES[nodes[nid]["type"]].title)
+        try:
+            ev(nid)
+        except NodeError:
+            visiting.clear()
+        out.append({"id": nid, "type": nodes[nid]["type"], "title": nodes[nid].get("title") or NODES[nodes[nid]["type"]].title,
+                    "ui": got.get(nid)})
+    return out
+
+
+def _evaluator(nodes: dict, emit: Callable[[dict], None], cached_only: bool = False):
+    """cached_only: slow and click-to-run nodes only give a cached result, never run (used by Report)."""
     memo: dict[str, tuple] = {}
     visiting: set = set()
 
@@ -991,7 +1422,9 @@ def _evaluator(nodes: dict, emit: Callable[[dict], None]):
                                       sort_keys=True, default=str).encode(), usedforsecurity=False).hexdigest()
         if nd.wants_ctx:
             args["_ctx"] = Ctx(nid, nodes, emit)
-        if not nd.manual and key in _CACHE and _still_valid(_CACHE[key][0]):
+        if cached_only and (nd.manual or nd.heavy) and not (key in _CACHE and _still_valid(_CACHE[key][0])):
+            raise NodeError(nid, "not run yet")
+        if (not nd.manual or cached_only) and key in _CACHE and _still_valid(_CACHE[key][0]):
             _CACHE.move_to_end(key)
             outs, ui = _CACHE[key]
             if ui is not None:
@@ -1019,8 +1452,15 @@ def _evaluator(nodes: dict, emit: Callable[[dict], None]):
 
 
 def _still_valid(outs: tuple) -> bool:
-    # a cached Direction whose tensor was dropped must be recomputed
-    return all(not isinstance(o, Direction) or o.key in DIRECTIONS for o in outs)
+    # a cached Direction (or fact edit) whose tensor was dropped must be recomputed
+    from .ops import EDITS
+
+    for o in outs:
+        if isinstance(o, Direction) and o.key not in DIRECTIONS:
+            return False
+        if isinstance(o, ModelSpec) and any(op.get("op") == "rank1" and op.get("key") not in EDITS for op in o.describe()):
+            return False
+    return True
 
 
 def nodes_public():

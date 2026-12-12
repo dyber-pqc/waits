@@ -41,6 +41,16 @@ def _activation_ops(ops: list[dict]):
             yield from _activation_ops([json.loads(x) for x in o["inner"]])
 
 
+def _enable_mlp_bias(cfg, sd: dict):
+    """Switch a Llama config's mlp_bias on, with zero biases wherever there's none yet."""
+    cfg.mlp_bias = True
+    for k in list(sd):
+        if re.search(r"mlp\.(gate_proj|up_proj|down_proj)\.weight$", k):
+            b = k[:-len("weight")] + "bias"
+            if b not in sd:
+                sd[b] = torch.zeros(sd[k].shape[0])
+
+
 def safe_name(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "waits-export"
 
@@ -113,17 +123,18 @@ def export_model(spec: ModelSpec, name: str, dtype: str, verify: bool, gguf: str
                 bkey = wkey[:-len("weight")] + "bias"
                 if bkey not in sd:
                     if getattr(cfg, "model_type", "") == "llama" and hasattr(cfg, "mlp_bias"):
-                        if not cfg.mlp_bias:
-                            cfg.mlp_bias = True
-                            for k in list(sd):
-                                if re.search(r"mlp\.(gate_proj|up_proj|down_proj)\.weight$", k):
-                                    sd[k[:-len("weight")] + "bias"] = torch.zeros(sd[k].shape[0])
+                        _enable_mlp_bias(cfg, sd)
                     else:
                         warnings.append(f"Steer can't be baked into a {cfg.model_type} model (its MLP has no bias); "
                                         "exported without steering.")
                         break
                 sd[bkey] = sd[bkey] + vec
                 baked.append(f"steer → layer {li} MLP bias (strength {o['strength']})")
+
+        # Bake Steering may have added an MLP bias to a Llama model that has none
+        if any(k.endswith("mlp.down_proj.bias") for k in sd) and getattr(cfg, "model_type", "") == "llama" \
+                and hasattr(cfg, "mlp_bias"):
+            _enable_mlp_bias(cfg, sd)
 
         if skips:
             keep = [i for i in range(n_layers) if i not in skips]

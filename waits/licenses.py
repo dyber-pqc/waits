@@ -59,6 +59,8 @@ def source_models(spec: ModelSpec) -> list[str]:
             for key in ("other", "base_model"):
                 if isinstance(op.get(key), dict):
                     walk(ModelSpec.from_obj(op[key]))
+            if op.get("op") == "lora" and op.get("src") and op["src"] not in seen:
+                seen.append(op["src"])  # an adapter has its own license
 
     walk(spec)
     return seen

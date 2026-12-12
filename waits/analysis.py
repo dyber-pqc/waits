@@ -10,8 +10,16 @@ from .cancel import CANCEL, Cancelled, check_cancel
 from .models import Loaded
 
 
+def _already_formatted(tok, prompt: str) -> bool:
+    """True when the text already holds the template's special tokens (e.g. from a Chat Template node)."""
+    marks = [t for t in (getattr(tok, "all_special_tokens", None) or []) if len(t) > 3]
+    return any(m in prompt for m in marks)
+
+
 def build_prompt_ids(lm: Loaded, prompt: str, chat: bool) -> list[int]:
     tok = lm.tokenizer
+    if chat and _already_formatted(tok, prompt):
+        return tok(prompt, add_special_tokens=False)["input_ids"]
     if chat and getattr(tok, "chat_template", None):
         text = tok.apply_chat_template(
             [{"role": "user", "content": prompt}], tokenize=False, add_generation_prompt=True

@@ -56,8 +56,11 @@ PRESETS: dict[str, dict] = {
               "env": ["BRAVE_API_KEY"], "note": "Web search for agents on non-Claude models."},
     "tavily": {"name": "Tavily", "kind": "tavily", "base_url": "https://api.tavily.com/search", "env": ["TAVILY_API_KEY"],
                "note": "Web search for agents on non-Claude models."},
+    "huggingface": {"name": "Hugging Face", "kind": "hf", "base_url": "https://huggingface.co",
+                    "env": ["HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"],
+                    "note": "A write token for Push to Hub. Without one, Waits uses your 'hf auth login' sign-in."},
 }
-KINDS = ("anthropic", "openai", "brave", "tavily")
+KINDS = ("anthropic", "openai", "brave", "tavily", "hf")
 CHAT_KINDS = ("anthropic", "openai")
 
 
@@ -319,7 +322,22 @@ def list_models(conn_id: str) -> list[str]:
     if c["kind"] in ("brave", "tavily"):
         web_search(conn_id, "waits node graph", 1)
         return []
+    if c["kind"] == "hf":
+        from huggingface_hub import HfApi
+
+        who = HfApi().whoami(token=hf_token())
+        return [f"signed in as {who.get('name', '?')}"]
     raise ValueError(c["kind"])
+
+
+def hf_token() -> str | None:
+    """A Hugging Face token: the Hugging Face connection's key, else HF_TOKEN, else the 'hf auth login' sign-in."""
+    key, _ = key_for(get("huggingface"))
+    if key:
+        return key
+    from huggingface_hub import get_token
+
+    return get_token()
 
 
 def chat(ref: LLMRef, prompt: str, system: str = "", max_tokens: int = 4000) -> dict:

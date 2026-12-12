@@ -102,6 +102,13 @@ def api_nodes():
     return nodes_public()
 
 
+@app.get("/api/learn")
+def api_learn():
+    from .learn import public
+
+    return public()
+
+
 class RunReq(BaseModel):
     graph: dict
     only: list[str] | None = None

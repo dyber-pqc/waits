@@ -27,9 +27,12 @@ const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const CAT_COLORS = {
   'Model': '#b48cff', 'Weight Edits': '#ff7a90', 'Activation Edits': '#ffb454', 'Directions': '#f59e0b',
   'Text': '#6fcf97', 'Run': '#5cc8ff', 'Analyze': '#4fd1a5', 'Output': '#e879f9', 'Merge': '#a3e635', 'Connections': '#7dd3fc',
+  'Understand': '#818cf8',
 };
-const WIDE = new Set(['Compare', 'InspectWeights', 'Generate', 'Sweep', 'Export', 'Eval', 'RefusalRate', 'Benchmark', 'TopicDetector', 'Efficiency']);
-const ACTION_LABEL = { Agent: '▶ Run agent', Serve: '▶ Serve it', Export: '⬇ Export now', Sweep: '▶ Run sweep', Eval: '▶ Run eval', RefusalRate: '▶ Run', Benchmark: '▶ Run benchmark' };
+const WIDE = new Set(['Compare', 'InspectWeights', 'Generate', 'Sweep', 'Export', 'Eval', 'RefusalRate', 'Benchmark', 'TopicDetector', 'Efficiency',
+  'LogitLens', 'AttentionMap', 'CausalTrace', 'LayerSimilarity', 'DirectionProbe', 'WeightDiff', 'EditFact', 'ExtractLoRA', 'Report', 'ChatTemplate']);
+const ACTION_LABEL = { Agent: '▶ Run agent', Serve: '▶ Serve it', Export: '⬇ Export now', Sweep: '▶ Run sweep', Eval: '▶ Run eval', RefusalRate: '▶ Run', Benchmark: '▶ Run benchmark',
+  ExtractLoRA: '⬇ Extract now', Report: '▶ Write report', PushToHub: '⬆ Upload', CausalTrace: '▶ Run trace', EditFact: '▶ Edit the fact' };
 
 // Small stroke icons (static markup, no user data).
 const ICON_PATHS = {
@@ -56,6 +59,7 @@ const ICON_PATHS = {
   pin: '<path d="M9 3h6l-1 6 4 3v2H6v-2l4-3zM12 14v7"/>',
   palette: '<circle cx="12" cy="12" r="9"/><circle cx="8" cy="10" r="1.3" fill="currentColor"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/><circle cx="16" cy="10" r="1.3" fill="currentColor"/><path d="M12 21a3 3 0 0 1 0-6h2a3 3 0 0 0 3-3"/>',
   collapse: '<path d="m9 5 3 3 3-3M9 19l3-3 3 3M4 12h16"/>',
+  cap: '<path d="M2 9.5 12 5l10 4.5-10 4.5z"/><path d="M6 11.5V16c0 1.4 2.7 3 6 3s6-1.6 6-3v-4.5M22 9.5V15"/>',
 };
 function icon(name) {
   const el = h('i', { class: 'ico', 'aria-hidden': 'true' });
@@ -65,10 +69,18 @@ function icon(name) {
 const NODE_COLORS = ['', '#ef4444', '#f97316', '#eab308', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#64748b'];
 
 let DEFS = {};
+let LEARN = { nodes: {}, advanced: {}, glossary: [], lessons: [], trouble: [] }; // /api/learn
+const isAdvanced = (type, name) => (LEARN.advanced[type] || []).includes(name);
+function troubleFor(msg) { // patterns are Python-style: a leading (?i) means ignore case
+  return LEARN.trouble.find((t) => {
+    if (!t.match) return false;
+    try { const ci = t.match.startsWith('(?i)'); return new RegExp(ci ? t.match.slice(4) : t.match, ci ? 'i' : '').test(msg); } catch { return false; }
+  });
+}
 const S = {
   nodes: new Map(), links: [], view: { x: 40, y: 20, z: 0.9 }, nextId: 1, sel: null, running: false,
 };
-const PREFS = Object.assign({ wire: 'spline', snap: false, minimap: true, links: true, descs: false },
+const PREFS = Object.assign({ wire: 'spline', snap: false, minimap: true, links: true, descs: false, beginner: false },
   (() => { try { return JSON.parse(localStorage.getItem('waits.prefs')) || {}; } catch { return {}; } })());
 function savePrefs() { localStorage.setItem('waits.prefs', JSON.stringify(PREFS)); }
 const canvas = $('#canvas'), world = $('#world'), wires = $('#wires');
@@ -148,9 +160,12 @@ function renderNode(n) {
   if (def.inputs.length || def.outputs.length) el.append(h('div', { class: 'nio' }, ins, outs));
 
   const wid = h('div', { class: 'nwid' });
-  for (const w of def.widgets) wid.append(renderWidget(n, w));
+  for (const w of def.widgets) if (!(PREFS.beginner && isAdvanced(n.type, w.name))) wid.append(renderWidget(n, w));
+  if (n.type === 'PromptSet') wid.append(promptFileButton(n));
   if (def.widgets.length) el.append(wid);
-  if (def.desc && (!def.widgets.length || PREFS.descs)) el.append(h('div', { class: 'ndesc' }, def.desc));
+  const plain = PREFS.beginner && LEARN.nodes[n.type]?.plain;
+  if (plain) el.append(h('div', { class: 'ndesc plain' }, plain));
+  else if (def.desc && (!def.widgets.length || PREFS.descs)) el.append(h('div', { class: 'ndesc' }, def.desc));
   if (def.manual || def.heavy) {
     el.append(h('div', { class: 'nact' },
       h('button', { class: 'action', onclick: () => run({ only: [n.id] }) }, ACTION_LABEL[n.type] || '▶ Run'),
@@ -592,7 +607,7 @@ function graphPayload() {
     return null;
   };
   const nodes = {};
-  for (const n of S.nodes.values()) if (!n.bypass) nodes[n.id] = { type: n.type, widgets: n.widgets, inputs: {} };
+  for (const n of S.nodes.values()) if (!n.bypass) nodes[n.id] = { type: n.type, title: n.title || '', widgets: n.widgets, inputs: {} };
   for (const l of S.links) {
     if (!nodes[l.to[0]]) continue;
     const from = resolve(l.from);
@@ -650,7 +665,8 @@ async function nextJob() {
         if (ev.event === 'result') { job.results++; if (n) { n.el.classList.remove('running'); $('.st', n.el).textContent = ''; renderResult(n, ev.ui, ev.cached); } if (!ev.cached) log('o', `${title}: done`); }
         if (ev.event === 'error') {
           errors++;
-          if (n) { n.el.classList.remove('running'); n.el.classList.add('error'); $('.nres', n.el).replaceChildren(h('div', { class: 'err' }, ev.message)); }
+          const fix = troubleFor(ev.message);
+          if (n) { n.el.classList.remove('running'); n.el.classList.add('error'); $('.st', n.el).textContent = ''; $('.nres', n.el).replaceChildren(h('div', { class: 'err' }, ev.message), fix ? h('div', { class: 'fixtip' }, h('b', {}, 'How to fix: '), fix.fix) : null); }
           else if (!ev.node) setStatus(ev.message, 'err');
           log('e', `${title}: ${ev.message}`);
         }
@@ -821,6 +837,8 @@ function renderResult(n, ui, cached) {
       h('span', { class: 'chip', title: ui.b }, 'B: ' + ui.b.split('/').pop() + (ui.b_edits ? ` +${ui.b_edits} edits` : '')),
       ui.base ? h('span', { class: 'chip', title: ui.base }, 'base: ' + ui.base.split('/').pop()) : null));
     for (const w of ui.warnings) kids.push(h('div', { class: 'warnline' }, w));
+  } else if (renderNewKinds(n, ui, kids)) {
+    // handled above
   } else if (ui.kind === 'inspect') {
     if (n.widgets.param !== ui.param) setWidget(n, 'param', ui.param);
     kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.shape.join('×'))),
@@ -831,6 +849,8 @@ function renderResult(n, ui, cached) {
     kids.push(drawHist(h('canvas', { height: 60 }), ui.hist, ['base', 'edited']));
     kids.push(statsGrid(ui.stats_base, ui.stats_edit));
   }
+  const ex = PREFS.beginner && typeof explainResult === 'function' ? explainResult(ui, n) : null;
+  if (ex) kids.push(h('div', { class: 'explain' }, h('b', {}, 'What this means: '), ex));
   box.replaceChildren(...kids);
   requestAnimationFrame(drawWires);
 }
@@ -1160,6 +1180,243 @@ function drawHist(cv, hist, labels) {
   return cv;
 }
 
+// ---------------------------------------------------------------- results of the understanding, LoRA and sharing nodes
+const vis = (t) => String(t).replace(/\n/g, '⏎').replace(/ /g, '·') || '∅';
+function hoverTip(el, text) {
+  el.addEventListener('mouseenter', (e) => showTip(e, typeof text === 'function' ? text() : text));
+  el.addEventListener('mousemove', moveTip); el.addEventListener('mouseleave', hideTip);
+  return el;
+}
+// A small grid heatmap on a canvas: rows x cols values in 0..1 (or signed), with a tooltip per cell.
+function gridHeat({ rows, cols, value, tip, cell = 14, cellH = null, signed = false, mark = null, labelRows = null, labelCols = null }) {
+  const padL = labelRows ? 26 : 0, padB = labelCols ? 40 : 0, cw = cell, ch = cellH || cell;
+  const cv = h('canvas', { class: 'gheat' });
+  const W = padL + cols * cw, H = rows * ch + padB, dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.aspectRatio = `${W} / ${H}`;
+  const c = cv.getContext('2d'); c.scale(dpr, dpr);
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+    const v = value(i, j);
+    const [r, g, b] = signed ? divColor(v) : seqColor(v);
+    c.fillStyle = `rgb(${r | 0},${g | 0},${b | 0})`; c.fillRect(padL + j * cw, i * ch, cw - 1, ch - 1);
+  }
+  if (mark) { c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(padL + mark[1] * cw, mark[0] * ch, cw - 1, ch - 1); }
+  c.fillStyle = '#8b93a5'; c.font = '9px ui-monospace, monospace';
+  if (labelRows) for (let i = 0; i < rows; i += Math.max(1, Math.ceil(10 / ch))) c.fillText(labelRows(i), 0, i * ch + Math.min(ch, 10) - 1);
+  if (labelCols) for (let j = 0; j < cols; j++) {
+    c.save(); c.translate(padL + j * cw + cw / 2 - 3, rows * ch + 4); c.rotate(Math.PI / 3);
+    c.fillText(String(labelCols(j)).slice(0, 8), 0, 0); c.restore();
+  }
+  cv.addEventListener('mousemove', (e) => {
+    const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * (W / r.width) - padL, y = (e.clientY - r.top) * (H / r.height);
+    const i = Math.floor(y / ch), j = Math.floor(x / cw);
+    if (i < 0 || j < 0 || i >= rows || j >= cols) { hideTip(); return; }
+    showTip(e, tip(i, j));
+  });
+  cv.addEventListener('mouseleave', hideTip);
+  return cv;
+}
+function bars(items, { max = null, color = 'var(--accent)', label = (x) => x.label, value = (x) => x.value, text = null, hi = () => false }) {
+  const m = max ?? Math.max(...items.map(value), 1e-9);
+  return h('div', { class: 'bars' }, items.map((x) => h('div', { class: 'barrow' + (hi(x) ? ' hi' : '') },
+    h('span', { class: 'bl' }, label(x)),
+    h('span', { class: 'bt' }, h('b', { style: `width:${Math.max(0, Math.min(1, value(x) / m)) * 100}%;background:${color}` })),
+    h('span', { class: 'bv' }, text ? text(x) : fmt(value(x), 3)))));
+}
+function revealBtn(name, label = 'Open folder') {
+  return h('button', { onclick: () => fetch('/api/reveal', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) }) }, label);
+}
+
+function renderLogitLens(ui, kids) {
+  kids.push(editChips(ui.edits));
+  kids.push(h('div', { class: 'kv' }, h('span', {}, 'final answer ', h('b', {}, JSON.stringify(ui.answer))),
+    h('span', {}, ui.forms_at != null ? ['settles at layer ', h('b', {}, ui.forms_at), ` of ${ui.n_layers}`] : 'changes until the last layer')));
+  const tbl = h('table', { class: 'lens' });
+  tbl.append(h('tr', {}, h('th', {}, 'layer'), ...ui.tokens.map((t) => h('th', { title: t }, vis(t)))));
+  ui.grid.forEach((row, i) => {
+    tbl.append(h('tr', { class: i === ui.forms_at ? 'forms' : '' }, h('td', { class: 'ln' }, i),
+      ...row.map(([t, p], j) => {
+        const td = h('td', { style: `background:rgba(124,140,255,${(p * 0.85).toFixed(3)})` }, vis(t));
+        return hoverTip(td, () => (j === row.length - 1 ? `layer ${i} · top guesses\n` + ui.last_top[i].map(([s, q]) => `${JSON.stringify(s).padEnd(14)} ${q}`).join('\n')
+          : `layer ${i} after ${JSON.stringify(ui.tokens[j])}\nguess ${JSON.stringify(t)}  p=${p}`));
+      })));
+  });
+  kids.push(h('div', { class: 'muted small' }, 'Each row is a layer; each cell is the guess for the next token after that word. Darker = more confident. Hover the last column for the top 5.'));
+  kids.push(h('div', { class: 'lenswrap' }, tbl));
+  if (ui.target_rows && ui.target_rows.length) {
+    kids.push(h('div', { class: 'muted', style: 'margin-top:6px' }, `Probability of ${JSON.stringify(ui.target)} after each layer (rank in tooltip):`));
+    kids.push(bars(ui.target_rows.map((r, i) => ({ label: i, value: r.p, rank: r.rank })), { max: 1, text: (x) => `${fmt(x.value * 100, 1)}% · #${x.rank}` }));
+  }
+}
+function renderAttention(ui, kids) {
+  const T = ui.tokens.length;
+  kids.push(h('div', { class: 'kv' }, h('span', {}, 'layer ', h('b', {}, ui.layer)), h('span', {}, h('b', {}, ui.which)), h('span', {}, `${ui.n_heads} heads`)));
+  kids.push(h('div', { class: 'muted small' }, 'Row = the word doing the looking, column = the word it looks at. Brighter = more attention.'));
+  const max = Math.max(...ui.matrix.flat().filter((_, k) => true), 1e-6);
+  kids.push(gridHeat({ rows: T, cols: T, cell: Math.max(6, Math.min(16, Math.floor(420 / T))), value: (i, j) => (j > i ? 0 : Math.sqrt(ui.matrix[i][j] / max)),
+    tip: (i, j) => `${JSON.stringify(ui.tokens[i])} → ${JSON.stringify(ui.tokens[j])}\nweight ${fmt(ui.matrix[i][j], 3)}`,
+    labelRows: (i) => vis(ui.tokens[i]).slice(0, 4), labelCols: (j) => vis(ui.tokens[j]) }));
+  kids.push(h('div', { class: 'muted', style: 'margin-top:4px' }, `Where the last word (${JSON.stringify(ui.tokens[T - 1])}) looks, per head:`));
+  kids.push(h('div', { class: 'erows' }, ui.heads.map((x) => hoverTip(h('div', { class: 'erow' },
+    h('span', { class: 'muted' }, 'head ' + x.head), h('span', { class: 'q' }, vis(x.top)), h('span', { class: 'a' }, fmt(x.p * 100, 1) + '%')),
+    `head ${x.head}\nmost attended: ${JSON.stringify(x.top)} (position ${x.top_pos})\non the first token: ${fmt(x.sink * 100, 1)}%  (an "attention sink" when high)\non the previous token, on average: ${fmt(x.prev * 100, 1)}%\nentropy ${x.entropy} (higher = spread out)`))));
+}
+function renderTrace(ui, kids) {
+  const b = ui.best;
+  kids.push(h('div', { class: 'kv' }, h('span', {}, 'answer ', h('b', {}, JSON.stringify(ui.answer))),
+    h('span', {}, 'p clean ', h('b', {}, fmt(ui.p_clean, 3))), h('span', {}, 'p swapped ', h('b', {}, fmt(ui.p_corrupt, 3)))));
+  kids.push(h('div', {}, 'Where the fact is looked up: layer ', h('b', {}, b.layer), ' at ', h('b', {}, JSON.stringify(b.token)), ` brings back ${Math.round(b.recovered * 100)}% of the answer.`,
+    h('span', { class: 'muted' }, ' (The last token lights up at late layers in every trace: that is just the output.)')));
+  kids.push(h('div', { class: 'muted small' }, 'Rows are layers (0 at the top), columns are tokens. Bright = copying that spot from the original run brings the answer back.'));
+  const T = ui.tokens.length;
+  kids.push(gridHeat({ rows: ui.n_layers, cols: T, cell: Math.max(10, Math.min(40, Math.floor(370 / T))), cellH: Math.max(6, Math.min(12, Math.floor(300 / ui.n_layers))), value: (i, j) => Math.max(0, ui.recovered[i][j]),
+    tip: (i, j) => `layer ${i} · ${JSON.stringify(ui.tokens[j])}${ui.tokens[j] !== ui.corrupt_tokens[j] ? ` (swapped: ${JSON.stringify(ui.corrupt_tokens[j])})` : ''}\np(answer) = ${fmt(ui.prob[i][j], 3)} · recovered ${fmt(ui.recovered[i][j] * 100, 1)}%`,
+    mark: [b.layer, b.pos], labelRows: (i) => String(i), labelCols: (j) => vis(ui.tokens[j]) }));
+}
+function renderLayerSim(ui, kids) {
+  kids.push(editChips(ui.edits));
+  kids.push(h('div', {}, 'Safest to skip: ', ui.safest.map((l) => h('span', { class: 'chip' }, 'layer ' + l)),
+    h('div', { class: 'muted' }, `perplexity with nothing skipped: ${ui.base_ppl} over ${ui.n_tokens} tokens`)));
+  if (ui.tested) {
+    kids.push(h('div', { class: 'muted small' }, 'Perplexity increase if each layer is skipped (log scale; shorter is safer):'));
+    kids.push(bars(ui.rows.map((r) => ({ label: r.layer, value: Math.log1p(Math.max(0, r.skip_cost)), r })),
+      { text: (x) => '+' + fmt(x.r.skip_cost * 100, 3) + '%', hi: (x) => ui.safest.includes(x.r.layer), color: 'var(--warn)' }));
+  }
+  kids.push(h('details', {}, h('summary', { class: 'muted' }, 'How much each layer changes its input'),
+    bars(ui.rows.map((r) => ({ label: r.layer, value: r.change, r })), { text: (x) => `${fmt(x.r.change, 2)} · cos ${fmt(x.r.cos, 3)}` })));
+}
+function renderProbe(ui, kids) {
+  kids.push(h('div', { class: 'kv' }, h('span', {}, 'layer ', h('b', {}, ui.layer)), h('span', {}, ui.read),
+    ui.d != null ? h('span', {}, 'separation ', h('b', {}, fmt(ui.d, 3))) : null, ui.acc != null ? h('span', {}, 'accuracy ', h('b', {}, pct(ui.acc))) : null));
+  const all = [...ui.a.map(([p, s]) => ({ g: 'A', p, s })), ...ui.b.map(([p, s]) => ({ g: 'B', p, s }))];
+  const lo = Math.min(...all.map((x) => x.s)), hi = Math.max(...all.map((x) => x.s));
+  kids.push(h('div', { class: 'erows' }, all.map((x) => h('div', { class: 'probe ' + x.g },
+    h('span', { class: 'g' }, x.g), h('span', { class: 'q', title: x.p }, x.p),
+    h('span', { class: 'bt' }, h('b', { style: `width:${((x.s - lo) / ((hi - lo) || 1)) * 100}%` })), h('span', { class: 'a' }, fmt(x.s, 3))))));
+  if (ui.threshold != null) kids.push(h('div', { class: 'muted small' }, `Best cutoff ${fmt(ui.threshold, 3)}. Mean A ${fmt(ui.mean_a, 3)}, mean B ${fmt(ui.mean_b, 3)}.`));
+}
+function renderWdiff(ui, kids) {
+  kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.changed), ` of ${ui.n_tensors} tensors differ`),
+    h('span', {}, 'overall change ', h('b', {}, fmt(ui.rel_total * 100, 3) + '%'))));
+  kids.push(h('div', {}, Object.entries(ui.kinds).map(([k, v]) => h('span', { class: 'chip' }, `${k} ${fmt(v * 100, 3)}%`))));
+  const moved = ui.layers.filter((l) => l.rel > 0);
+  if (moved.length) kids.push(h('div', { class: 'muted small' }, moved.length < ui.layers.length ? `Layers that changed (${moved.length} of ${ui.layers.length}):` : 'Change per layer:'),
+    bars(moved.map((l) => ({ label: l.layer, value: l.rel })), { text: (x) => fmt(x.value * 100, 3) + '%' }));
+  kids.push(h('details', {}, h('summary', { class: 'muted' }, 'Most changed tensors'),
+    h('div', { class: 'erows' }, ui.top.filter((r) => r.rel > 0).map((r) => h('div', { class: 'erow' }, h('span', { class: 'q', title: r.name }, r.name),
+      h('span', { class: 'a' }, fmt(r.rel * 100, 3) + '%'), h('span', { class: 'a' }, 'cos ' + fmt(r.cos, 4)))))));
+  for (const k of ui.only_a) kids.push(h('div', { class: 'warnline' }, 'only in A: ' + k));
+  for (const k of ui.only_b) kids.push(h('div', { class: 'warnline' }, 'only in B: ' + k));
+}
+function renderFact(ui, kids) {
+  kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.subject), ' → ', h('b', {}, JSON.stringify(ui.target))),
+    h('span', {}, 'layer ', h('b', {}, ui.layer)), h('span', {}, 'key token ', h('b', {}, JSON.stringify(ui.subject_token)))));
+  const top = (x) => `${vis(x[0][0])} ${Math.round(x[0][1] * 100)}%`;
+  kids.push(h('div', { class: 'erows' }, ui.rows.map((r) => {
+    const changed = r.before[0][0] !== r.after[0][0];
+    return h('div', { class: 'erow' + (changed ? ' fixed' : '') }, h('span', { class: 'q', title: r.prompt }, r.prompt),
+      hoverTip(h('span', { class: 'a' }, top(r.before)), () => 'before\n' + r.before.map(([s, p]) => `${JSON.stringify(s).padEnd(14)} ${p}`).join('\n')),
+      hoverTip(h('span', { class: 'a' }, '→ ' + top(r.after)), () => 'after\n' + r.after.map(([s, p]) => `${JSON.stringify(s).padEnd(14)} ${p}`).join('\n')));
+  })));
+  kids.push(h('div', { class: 'muted small' }, 'Green rows changed their answer. Rephrasings of the fact should change; other facts should not.'));
+}
+function renderLora(ui, kids) {
+  kids.push(h('div', {}, h('span', { class: 'chip' }, 'rank ' + ui.r.join(', ')), h('span', { class: 'chip' }, ui.n_modules + ' modules'),
+    ui.alpha != null ? h('span', { class: 'chip' }, 'alpha ' + ui.alpha) : null, ui.rslora ? h('span', { class: 'chip' }, 'rsLoRA') : null,
+    ui.base ? h('span', { class: 'chip', title: ui.base }, 'trained on ' + String(ui.base).split(/[\\/]/).pop()) : null));
+  for (const w of ui.warnings) kids.push(h('div', { class: 'warnline' }, w));
+}
+function renderLoraOut(ui, kids) {
+  kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.size_mb + ' MB')), h('span', {}, h('b', {}, ui.n_modules), ' modules'),
+    h('span', {}, 'rank ', h('b', {}, ui.rank)), h('span', {}, 'keeps ', h('b', {}, pct(ui.kept)), ' of the change')));
+  kids.push(h('div', { class: 'path' }, ui.path));
+  if (ui.licenses && ui.licenses.length) kids.push(h('div', {}, h('span', { class: 'muted' }, 'License: '), ui.licenses.map((l) => h('b', {}, l.license + ' '))));
+  for (const w of ui.warnings) kids.push(h('div', { class: 'warnline' }, w));
+  if (ui.worst.length && ui.worst[0].kept < 0.95) kids.push(h('details', {}, h('summary', { class: 'muted' }, 'Least well kept (raise the rank to keep more)'),
+    h('div', { class: 'erows' }, ui.worst.map((r) => h('div', { class: 'erow' }, h('span', { class: 'q' }, r.module), h('span', { class: 'a' }, pct(r.kept)))))));
+  kids.push(h('div', {}, ui.files.map((f) => h('span', { class: 'chip' }, f))));
+  kids.push(h('div', { class: 'muted small' }, `Load it back with a Load LoRA node: adapter = ${ui.name}`));
+  kids.push(h('div', { class: 'row' }, revealBtn(ui.name)));
+}
+function renderChat(ui, kids) {
+  kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.n_tokens), ' tokens'), h('span', {}, h('b', {}, ui.n_special), ' special')));
+  kids.push(h('div', { class: 'gen chatf' }, ui.parts.map(([t, sp]) => (sp ? h('span', { class: 'sptok', title: 'special token: the model reads it, you never see it' }, t) : t))));
+  if (ui.note) kids.push(h('div', { class: 'muted small' }, ui.note));
+}
+function renderReport(ui, kids) {
+  kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.n), ' results'), h('span', {}, 'saved as ', h('b', {}, 'reports/' + ui.file))));
+  if (ui.skipped.length) kids.push(h('div', { class: 'muted small' }, 'No result yet (run them first): ' + ui.skipped.join(', ')));
+  kids.push(h('div', { class: 'row' },
+    h('button', { class: 'primary', onclick: () => { const a = h('a', { href: URL.createObjectURL(new Blob([ui.markdown], { type: 'text/markdown' })), download: ui.file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); } }, 'Download'),
+    h('button', { onclick: (e) => { navigator.clipboard.writeText(ui.markdown); e.target.textContent = 'Copied'; } }, 'Copy Markdown'),
+    revealBtn(ui.folder)));
+  kids.push(h('details', {}, h('summary', { class: 'muted' }, 'Preview'), h('pre', { class: 'mdprev' }, ui.markdown)));
+}
+function renderPush(ui, kids) {
+  kids.push(h('div', {}, '✓ Uploaded ', h('b', {}, ui.files), ` files (${ui.size_mb} MB) to `,
+    h('a', { href: ui.url, target: '_blank', rel: 'noopener noreferrer' }, ui.repo), ui.private ? ' (private)' : ' (public)'));
+  for (const w of ui.warnings) kids.push(h('div', { class: 'warnline' }, w));
+}
+function renderNewKinds(n, ui, kids) {
+  const k = ui.kind;
+  if (k === 'logitlens') renderLogitLens(ui, kids);
+  else if (k === 'attention') renderAttention(ui, kids);
+  else if (k === 'trace') renderTrace(ui, kids);
+  else if (k === 'layersim') renderLayerSim(ui, kids);
+  else if (k === 'probe') renderProbe(ui, kids);
+  else if (k === 'wdiff') renderWdiff(ui, kids);
+  else if (k === 'fact') renderFact(ui, kids);
+  else if (k === 'lora') renderLora(ui, kids);
+  else if (k === 'lora_out') renderLoraOut(ui, kids);
+  else if (k === 'chat') renderChat(ui, kids);
+  else if (k === 'report') renderReport(ui, kids);
+  else if (k === 'push') renderPush(ui, kids);
+  else if (k === 'stack') kids.push(h('div', { class: 'kv' }, h('span', {}, h('b', {}, ui.layers), ` layers (was ${ui.orig})`),
+    h('span', {}, `${ui.from_a} from A · ${ui.from_b} from B`), h('span', {}, '≈ ', h('b', {}, ui.params_m + 'M'), ' params'),
+    ui.repeats ? h('span', {}, h('b', {}, ui.repeats), ' repeated') : null));
+  else if (k === 'bake') {
+    kids.push(h('div', { class: 'kv' }, h('span', {}, 'layer ', h('b', {}, ui.layer)), h('span', {}, 'stored in: ', h('b', {}, ui.method)),
+      h('span', { class: ui.exact ? 'ok' : '' }, ui.exact ? 'exact' : `close: reaches ${pct(ui.reach)} of the vector`)));
+    if (ui.note) kids.push(h('div', { class: 'muted small' }, ui.note));
+  } else if (k === 'promptset') kids.push(h('div', {}, h('b', {}, ui.n), ' prompts'), h('ol', { class: 'plist' }, ui.preview.map((p) => h('li', {}, p))),
+    ui.n > ui.preview.length ? h('div', { class: 'muted small' }, `…and ${ui.n - ui.preview.length} more`) : null);
+  else return false;
+  return true;
+}
+
+// Prompt Set: read a .txt, .csv or .jsonl file in this window (Waits never reads files on the server for a graph).
+function parsePromptFile(name, text) {
+  const ext = name.toLowerCase().split('.').pop();
+  const keys = ['prompt', 'text', 'instruction', 'question', 'input', 'query'];
+  if (ext === 'jsonl' || ext === 'json') {
+    let rows;
+    try { const j = JSON.parse(text); rows = Array.isArray(j) ? j : null; } catch { rows = null; }
+    rows = rows || text.split(/\r?\n/).filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return l; } });
+    return rows.map((r) => (typeof r === 'string' ? r : (keys.map((k) => r && r[k]).find((v) => typeof v === 'string') || ''))).map((s) => s.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  }
+  if (ext === 'csv' || ext === 'tsv') {
+    const sep = ext === 'tsv' ? '\t' : ',';
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    const cell = (l) => { const m = l.match(sep === ',' ? /^\s*"((?:[^"]|"")*)"|^([^,]*)/ : /^([^\t]*)/); return ((m[1] ?? m[2] ?? m[0]) || '').replace(/""/g, '"').trim(); };
+    const out = lines.map(cell);
+    if (out.length && keys.includes(out[0].toLowerCase())) out.shift();
+    return out.filter(Boolean);
+  }
+  return text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+function promptFileButton(n) {
+  const inp = h('input', { type: 'file', accept: '.txt,.csv,.tsv,.jsonl,.json', hidden: true });
+  inp.addEventListener('change', async () => {
+    const f = inp.files[0]; inp.value = '';
+    if (!f) return;
+    if (f.size > 20 * 2 ** 20) { setStatus('That file is over 20 MB: split it first', 'err'); return; }
+    const items = parsePromptFile(f.name, await f.text());
+    if (!items.length) { setStatus(`No prompts found in ${f.name}`, 'err'); return; }
+    setWidget(n, 'source', 'my list'); setWidget(n, 'text', items.join('\n'));
+    setStatus(`Loaded ${items.length} prompts from ${f.name}`);
+  });
+  return h('div', { class: 'w' }, h('label', {}, ''), h('button', { onclick: () => inp.click(), title: 'One prompt per line (.txt), first column (.csv), or a prompt/text/instruction field (.jsonl)' }, 'Load file…'), inp);
+}
+
 // ---------------------------------------------------------------- weights panel
 const Panel = {
   model: null, params: [], selParam: null, diff: null, diffNode: null,
@@ -1429,7 +1686,7 @@ const EXAMPLES = {
 const PANELS = [
   ['nodes', 'Nodes', 'nodes', 'Node library'], ['models', 'Models', 'models', 'Models'], ['workflows', 'Workflows', 'flows', 'Workflows'],
   ['templates', 'Templates', 'templates', 'Templates'], ['weights', 'Weights', 'weights', 'Weights'], ['queue', 'Queue', 'queue', 'Job queue'],
-  ['connections', 'Connect', 'plug', 'Connections'],
+  ['connections', 'Connect', 'plug', 'Connections'], ['learn', 'Learn', 'cap', 'Learn and get help'],
 ];
 const PANELS_BOTTOM = [['shortcuts', 'Keys', 'keys', 'Keyboard shortcuts'], ['settings', 'Settings', 'settings', 'Settings']];
 const Side = {
@@ -1460,6 +1717,7 @@ const Side = {
     if (id === 'weights') { Panel.drawMap(); Panel.refreshDiff(); }
     if (id === 'queue') renderQueue();
     if (id === 'connections') Conn.render();
+    if (id === 'learn') Learn.render();
     if (id === 'shortcuts') renderKeys();
     if (id === 'settings') renderPrefs();
     requestAnimationFrame(() => { drawWires(); placeSelTools(); Bottom.fitActive(); });
@@ -1645,13 +1903,20 @@ const Props = {
     t.disabled = false; t.value = n.title || n.def.title;
     const kids = [];
     if (this.tab === 'params') {
-      if (n.def.desc) kids.push(h('div', { class: 'desc' }, n.def.desc));
+      const L = LEARN.nodes[n.type];
+      if (PREFS.beginner && L) kids.push(h('div', { class: 'desc' }, L.plain));
+      else if (n.def.desc) kids.push(h('div', { class: 'desc' }, n.def.desc));
       if (!n.def.widgets.length) kids.push(h('div', { class: 'empty' }, 'This node has no settings.'));
-      for (const w of n.def.widgets) kids.push(renderWidget(n, w, 'panel'));
+      const adv = PREFS.beginner ? n.def.widgets.filter((w) => isAdvanced(n.type, w.name)) : [];
+      for (const w of n.def.widgets) if (!adv.includes(w)) kids.push(renderWidget(n, w, 'panel'));
+      if (adv.length) kids.push(h('details', { class: 'more' }, h('summary', {}, `More settings (${adv.length})`), ...adv.map((w) => renderWidget(n, w, 'panel'))));
       if (n.def.output_node) kids.push(h('button', { class: 'primary', onclick: () => run({ only: [n.id] }) }, ACTION_LABEL[n.type] || '▶ Run this node'));
     } else if (this.tab === 'info') {
       const tchip = (p, out) => h('span', { class: 'tchip' + (out ? ' out' : ''), style: `--tc:${css('--t-' + p.type.replace('?', ''))}` }, p.type.replace('?', ''));
-      kids.push(h('div', { class: 'desc' }, n.def.desc || 'No description.'),
+      const L = LEARN.nodes[n.type];
+      if (L) kids.push(h('div', { class: 'learnbox' }, h('h4', {}, 'In plain words'), h('div', {}, L.plain),
+        h('h4', {}, 'When to use it'), h('div', {}, L.when), h('h4', {}, 'Try this'), h('div', {}, L.try)));
+      kids.push(h('h4', {}, 'Technical description'), h('div', { class: 'desc' }, n.def.desc || 'No description.'),
         h('h4', {}, 'Category'), h('div', {}, n.def.category),
         h('h4', {}, 'Inputs'), ...(n.def.inputs.length ? n.def.inputs.map((p) => h('div', { class: 'ioline' }, tchip(p), p.name, p.optional ? h('span', { class: 'muted' }, '(optional)') : '')) : [h('div', { class: 'muted' }, 'none')]),
         h('h4', {}, 'Outputs'), ...(n.def.outputs.length ? n.def.outputs.map((p) => h('div', { class: 'ioline' }, tchip(p, true), p.name)) : [h('div', { class: 'muted' }, 'none: shows a result on the node')]),
@@ -1896,7 +2161,7 @@ function setPref(k, v) {
   document.body.classList.toggle('nomap', !PREFS.minimap);
   document.body.classList.toggle('nolinks', !PREFS.links);
   $('#z-map').classList.toggle('on', PREFS.minimap); $('#z-links').classList.toggle('on', PREFS.links);
-  if (k === 'descs') { const g = serialize(); const mem = Object.fromEntries([...S.nodes.values()].filter((n) => n.last).map((n) => [n.id, n.last])); load(g); for (const [id, ui] of Object.entries(mem)) { const n = S.nodes.get(id); if (n) renderResult(n, ui, true); } }
+  if (k === 'descs' || k === 'beginner') { const g = serialize(); const mem = Object.fromEntries([...S.nodes.values()].filter((n) => n.last).map((n) => [n.id, n.last])); load(g); for (const [id, ui] of Object.entries(mem)) { const n = S.nodes.get(id); if (n) renderResult(n, ui, true); } }
   drawWires();
   if (Side.current === 'settings') renderPrefs();
 }
@@ -1917,7 +2182,7 @@ function renderLibrary() {
       const el = h('div', { class: 'libn', draggable: 'true', title: 'Drag onto the canvas or click to add',
         onclick: () => { const r = canvas.getBoundingClientRect(); const [x, y] = toWorld(r.left + r.width / 2 - 150, r.top + r.height / 2 - 80); const n = addNode(d.type, x, y); select(n.id); changed(false); } },
         h('div', { class: 't' }, mark(d.title, q)),
-        h('div', { class: 'd' }, mark(d.desc || '', q)),
+        h('div', { class: 'd' }, mark((PREFS.beginner && LEARN.nodes[d.type]?.plain) || d.desc || '', q)),
         h('div', { class: 'io' }, ...d.inputs.map((p) => tchip(p, false)), ...d.outputs.map((p) => tchip(p, true))));
       el.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/x-waits-node', d.type); e.dataTransfer.effectAllowed = 'copy'; });
       return el;
@@ -1997,6 +2262,9 @@ const Conn = {
       h('h3', { class: 'sub' }, 'Web search for agents'),
       h('div', { class: 'muted small pad' }, 'Claude agents use Anthropic’s own web search. Other models can read pages always, and search when one of these has a key.'),
       h('div', { class: 'list' }, search.map((c) => this.row(c))),
+      h('h3', { class: 'sub' }, 'Uploads'),
+      h('div', { class: 'muted small pad' }, 'Push to Hub uploads exports to Hugging Face with a write token (huggingface.co/settings/tokens), or your \'hf auth login\' sign-in.'),
+      h('div', { class: 'list' }, this.data.connections.filter((c) => c.kind === 'hf').map((c) => this.row(c))),
       h('h3', { class: 'sub' }, 'Add a custom connection'), this.addForm(),
       h('h3', { class: 'sub' }, 'Serve your edited models'), this.serveBox());
   },
@@ -2107,6 +2375,7 @@ function renderPrefs() {
     pref('Show links', 'Hide wires to see a crowded graph more clearly (L).', chk('links')),
     pref('Minimap', 'Overview of the whole graph in the corner (M).', chk('minimap')),
     pref('Snap to grid', 'Line nodes up on a 20-pixel grid while dragging.', chk('snap')),
+    pref('Beginner mode', 'Plain-language descriptions on nodes, an explanation under each result, and only the most important settings (the rest under "More settings").', chk('beginner')),
     pref('Descriptions on nodes', 'Show each node\'s full description on the canvas, not just in the node panel.', chk('descs')),
     h('div', { class: 'pref' }, h('span', {}, 'Saved data'), h('button', { class: 'danger', onclick: () => {
       if (!confirm('Forget all open tabs, saved workflows and settings in this app? This can\'t be undone.')) return;
@@ -2173,6 +2442,7 @@ $('#lm-wrap').addEventListener('wheel', (e) => e.stopPropagation());
 // ---------------------------------------------------------------- boot
 (async function init() {
   DEFS = Object.fromEntries((await (await fetch('/api/nodes')).json()).map((d) => [d.type, d]));
+  try { LEARN = await (await fetch('/api/learn')).json(); } catch { /* the app works without it */ }
   $('#auto').checked = !!localStorage.getItem('waits.auto');
   Side.init(); Props.init(); Bottom.init();
   setPref('wire', PREFS.wire);
@@ -2181,4 +2451,5 @@ $('#lm-wrap').addEventListener('wheel', (e) => e.stopPropagation());
   const lm = [...S.nodes.values()].find((n) => n.type === 'LoadModel');
   Panel.load(lm ? lm.widgets.model_id : 'HuggingFaceTB/SmolLM2-135M-Instruct');
   addEventListener('resize', () => { drawWires(); placeSelTools(); Bottom.clampHeight(); });
+  if (typeof Learn !== 'undefined') Learn.boot();
 })();

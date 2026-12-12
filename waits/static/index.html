@@ -13,7 +13,7 @@
 <body>
 <header id="top">
   <button class="brand" id="brand" title="About Waits"><img src="/static/logo.svg" alt=""><span>Waits</span></button>
-  <span class="dyber" title="Built by Dyber">Built by Dyber</span>
+  <span class="dyber">Built by <a href="https://dyber.org" target="_blank" rel="noopener noreferrer">Dyber</a></span>
   <div id="tabs" role="tablist" aria-label="Open workflows"></div>
   <button id="tab-new" class="ibtn" title="New workflow (Alt+N)" aria-label="New workflow"></button>
   <div class="spacer"></div>
@@ -97,6 +97,7 @@
   <section class="sp" data-p="shortcuts"><div id="keys" class="pad"></div></section>
 
   <section class="sp" data-p="settings"><div id="prefs" class="pad"></div></section>
+  <section class="sp" data-p="learn"><div id="learn"></div></section>
 </aside>
 
 <main id="stage">
@@ -156,12 +157,14 @@
 
 <div id="search" hidden><input placeholder="Search nodes…" spellcheck="false"><div class="results"></div></div>
 <div id="ctx" class="menu" hidden></div>
+<div id="coach" class="float" hidden role="dialog" aria-label="Lesson"></div>
+<div id="welcome" hidden role="dialog" aria-label="Welcome"></div>
 <div id="about" hidden>
   <div class="card">
     <img src="/static/logo.svg" alt="A cartoon brain lifting a barbell made of weight matrices">
     <h1>Waits</h1>
     <p class="muted">An open-weight lab: load a model, edit its weights, and see what changes.</p>
-    <p class="by">Built by Dyber</p>
+    <p class="by">Built by <a href="https://dyber.org" target="_blank" rel="noopener noreferrer">Dyber</a></p>
     <p class="muted small" id="about-ver"></p>
     <p class="muted small">Free under the GNU AGPL-3.0, or under a commercial license from Dyber (partnerships@dyber.org).<br>
       Source code: <a href="https://github.com/dyber-pqc/waits" target="_blank" rel="noopener noreferrer">github.com/dyber-pqc/waits</a></p>
@@ -171,5 +174,6 @@
 <script src="/static/vendor/xterm/xterm.js"></script>
 <script src="/static/vendor/xterm/addon-fit.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/learn.js"></script>
 </body>
 </html>

@@ -323,7 +323,9 @@ def weights_of(spec: ModelSpec) -> dict[str, torch.Tensor]:
 def _prefetch(ops):
     for o in ops:
         o = json.loads(o) if isinstance(o, str) else o
-        if o["op"] == "merge":
+        if o["op"] == "stack" and o.get("other"):
+            weights_of(ModelSpec.from_obj(o["other"]))
+        elif o["op"] == "merge":
             weights_of(ModelSpec.from_obj(o["other"]))
             if o.get("base_model"):
                 weights_of(ModelSpec.from_obj(o["base_model"]))
@@ -400,11 +402,187 @@ def op_merge(lm, op, touch, hooks):
         n += 1
 
 
+# ---------------------------------------------------------------------------
+# LoRA adapters, fact edits, layer stacks, baked steering
+EDITS: dict[str, tuple] = {}  # fact-edit key -> (r [hidden], u [inner])
+
+
+class _Undo:
+    """Goes in the hooks list so `materialize` reverts a structural change the same way it removes hooks."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def remove(self):
+        self.fn()
+
+
+def op_lora(lm, op, touch, hooks):
+    from . import lora
+
+    lora.apply(lm, op["src"], float(op["scale"]), touch)
+
+
+def op_rank1(lm, op, touch, hooks):
+    from .factedit import apply_rank1
+
+    if op["key"] not in EDITS:
+        raise ValueError("Fact edit not computed yet (re-run its Edit Fact node)")
+    r, u = EDITS[op["key"]]
+    apply_rank1(lm, int(op["layer"]), r, u, touch)
+
+
+def parse_stack(recipe: str, n_a: int, n_b: int | None) -> list[tuple[str, int]]:
+    """'a:0-15, b:8-29' -> [('a', 0), ..., ('b', 29)]"""
+    out = []
+    for part in (recipe or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.fullmatch(r"([abAB])\s*:\s*(.+)", part)
+        if not m:
+            raise ValueError(f"Can't read {part!r}: write ranges like a:0-15, b:8-29")
+        src = m.group(1).lower()
+        if src == "b" and n_b is None:
+            raise ValueError("The recipe uses b: but nothing is connected to the 'b' input")
+        rng = m.group(2).strip()
+        mm = re.fullmatch(r"(\d+)\s*(?:-\s*(\d+))?", rng)
+        if not mm:
+            raise ValueError(f"Can't read the layer range {rng!r}")
+        lo, hi = int(mm.group(1)), int(mm.group(2) or mm.group(1))
+        n = n_a if src == "a" else n_b
+        if not (0 <= lo <= hi < n):
+            raise ValueError(f"{src}:{lo}-{hi} is out of range: model {src.upper()} has layers 0-{n - 1}")
+        out += [(src, i) for i in range(lo, hi + 1)]
+    if not out:
+        raise ValueError("The recipe is empty")
+    return out
+
+
+def op_stack(lm, op, touch, hooks):
+    import copy as _copy
+    import torch.nn as nn
+
+    a = lm.arch
+    other = weights_of(ModelSpec.from_obj(op["other"])) if op.get("other") else None
+    n_b = int(op["n_b"]) if other is not None else None
+    seq = parse_stack(op["recipe"], a.n_layers, n_b)
+    if lm.arch.family == "llama":
+        holder, attr, prefix = lm.model.model, "layers", "model.layers."
+    else:
+        holder, attr, prefix = lm.model.transformer, "h", "transformer.h."
+    old = getattr(holder, attr)
+    cfg = lm.model.config
+    saved_cfg = {k: getattr(cfg, k) for k in ("num_hidden_layers", "n_layer", "layer_types") if hasattr(cfg, k)}
+    used, reused, new = set(), [], []
+    for idx, (src, li) in enumerate(seq):
+        if src == "a" and li not in used:
+            m = old[li]
+            used.add(li)
+        else:
+            m = _copy.deepcopy(old[li])
+            if src == "b":
+                for name, p in m.named_parameters():
+                    key = f"{prefix}{li}.{name}"
+                    if key not in other:
+                        raise ValueError(f"Model B has no {key}; stacking needs the same architecture")
+                    if tuple(other[key].shape) != tuple(p.shape):
+                        raise ValueError(f"Shape mismatch at {key}")
+                    p.copy_(other[key].to(p.device, p.dtype))
+        for sub in m.modules():
+            if hasattr(sub, "layer_idx"):
+                if m is old[li]:
+                    reused.append((sub, sub.layer_idx))
+                sub.layer_idx = idx
+        new.append(m)
+    setattr(holder, attr, nn.ModuleList(new))
+    a.layers, a.n_layers = getattr(holder, attr), len(new)
+    if "num_hidden_layers" in saved_cfg:
+        cfg.num_hidden_layers = len(new)
+    if "n_layer" in saved_cfg:
+        cfg.n_layer = len(new)
+    if saved_cfg.get("layer_types"):
+        cfg.layer_types = [saved_cfg["layer_types"][li] for _, li in seq]
+
+    def undo():
+        setattr(holder, attr, old)
+        a.layers, a.n_layers = old, len(old)
+        for k, v in saved_cfg.items():
+            setattr(cfg, k, v)
+        for sub, v in reused:
+            sub.layer_idx = v
+
+    hooks.append(_Undo(undo))
+
+
+def bake_plan(lm, li: int):
+    """How a vector added after layer `li` can be written into weights. (method, module, exact)"""
+    L = lm.arch.layers[li]
+    if lm.arch.family == "gpt2":
+        return "mlp_bias", L.mlp.c_proj, True
+    mlp, attn = L.mlp, L.self_attn
+    if hasattr(mlp, "down_proj") and mlp.down_proj.bias is not None:
+        return "mlp_bias", mlp.down_proj, True
+    if hasattr(lm.model.config, "mlp_bias") and getattr(lm.model.config, "model_type", "") == "llama" \
+            and hasattr(mlp, "down_proj"):
+        return "new_mlp_bias", mlp.down_proj, True
+    if getattr(attn, "o_proj", None) is not None and attn.o_proj.bias is not None:
+        return "attn_out_bias", attn.o_proj, False
+    if getattr(attn, "v_proj", None) is not None and attn.v_proj.bias is not None:
+        return "value_bias", attn.v_proj, False
+    return None, None, False
+
+
+def _value_bias_delta(lm, li, vec):
+    """Least-squares change to v_proj's bias whose effect through o_proj is closest to vec.
+    Exact in form: attention weights sum to 1, so a value bias passes through attention unchanged."""
+    attn = lm.arch.layers[li].self_attn
+    cfg = lm.model.config
+    hd = lm.arch.head_dim
+    n_h = lm.arch.n_heads
+    n_kv = getattr(cfg, "num_key_value_heads", None) or n_h
+    group = n_h // n_kv
+    Wo = attn.o_proj.weight.detach().float()  # [hidden, n_h*hd]
+    M = torch.zeros(Wo.shape[0], n_kv * hd, device=Wo.device)
+    for h in range(n_h):
+        j = h // group
+        M[:, j * hd:(j + 1) * hd] += Wo[:, h * hd:(h + 1) * hd]
+    sol = torch.linalg.lstsq(M.cpu(), vec.float().cpu()[:, None]).solution[:, 0]
+    reach = (M.cpu() @ sol).norm().item() / (vec.norm().item() + 1e-12)
+    return sol, reach
+
+
+def op_bake_steer(lm, op, touch, hooks):
+    raw = DIRECTIONS.get(op["dir"])
+    if raw is None:
+        raise ValueError("Direction not computed yet (re-run its node)")
+    li = int(op["layer"])
+    if not 0 <= li < lm.arch.n_layers:
+        raise ValueError(f"Layer {li} doesn't exist")
+    vec = raw.float() * float(op["strength"])
+    method, mod, _ = bake_plan(lm, li)
+    if method is None:
+        raise ValueError("This model has no bias it could carry the steering in (no MLP, attention-output or value "
+                         "bias). Use Ablate Direction (weights) instead: it's a weight edit that works on any model.")
+    if method == "new_mlp_bias":
+        mod.bias = torch.nn.Parameter(vec.to(mod.weight.device, mod.weight.dtype), requires_grad=False)
+
+        def undo(mod=mod):
+            mod.bias = None
+        hooks.append(_Undo(undo))
+        return
+    if method == "value_bias":
+        vec, _ = _value_bias_delta(lm, li, vec)
+    b = mod.bias
+    touch(b)
+    b.add_(vec.to(b.device, b.dtype))
+
+
 OPS = {
     "scale": op_scale, "noise": op_noise, "prune": op_prune, "quantize": op_quantize,
     "lowrank": op_lowrank, "heads": op_heads, "neurons": op_neurons,
     "orthogonalize": op_orthogonalize, "skip": op_skip, "steer": op_steer, "csteer": op_csteer, "blend": op_blend,
-    "merge": op_merge,
+    "merge": op_merge, "lora": op_lora, "rank1": op_rank1, "stack": op_stack, "bake_steer": op_bake_steer,
 }
 
 
